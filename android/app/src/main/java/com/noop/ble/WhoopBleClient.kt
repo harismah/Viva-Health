@@ -8651,7 +8651,7 @@ class WhoopBleClient(
     }
 
     /**
-     * Decodes [batch] and stores ONLY its motion and band sleep state, under this strap's own id: they are
+     * Decodes [batch] and stores ONLY its motion, band sleep state and v18 aux row (the @82 SpO2 candidate), under this strap's own id: they are
      * the same per-second records our own offload would have banked had the other client not drained them
      * first (inserts are idempotent by ts, so an overlap with our own offload is kept once). On 19-20 Nov
      * the band state marked a nap's end (asleep -> up at 21:35) that the half-hourly samples missed by
@@ -8664,11 +8664,12 @@ class WhoopBleClient(
         ioScope.launch {
             try {
                 val d = com.noop.protocol.extractHistoricalStreams(batch, 0, 0, family)
-                if (d.gravity.isEmpty() && d.sleepState.isEmpty()) return@launch
-                val counts = repository.insert(StreamBatch(gravity = d.gravity, sleepState = d.sleepState), owner)
+                if (d.gravity.isEmpty() && d.sleepState.isEmpty() && d.v18Aux.isEmpty()) return@launch
+                // Viva: the v18 aux row too, for its @82 SpO2 candidate (instrumentation only, see V18AuxSlot).
+                val counts = repository.insert(StreamBatch(gravity = d.gravity, sleepState = d.sleepState, v18Aux = d.v18Aux), owner)
                 val k = ++foreignHistoryBatches
                 if (k == 1 || k % 20 == 0) {
-                    log("Viva: stored motion from another client's history offload (batch $k: ${counts.gravity} motion row(s), ${d.sleepState.size} band-state row(s), ${d.gravity.firstOrNull()?.ts}..${d.gravity.lastOrNull()?.ts}).")
+                    log("Viva: stored motion from another client's history offload (batch $k: ${counts.gravity} motion row(s), ${d.sleepState.size} band-state row(s), ${d.v18Aux.size} aux row(s), ${d.gravity.firstOrNull()?.ts}..${d.gravity.lastOrNull()?.ts}).")
                 }
             } catch (t: Throwable) {
                 log("Viva: could not store another client's history batch (${t.message}); it is lost, the strap is unaffected.")

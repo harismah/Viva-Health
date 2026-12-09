@@ -220,7 +220,7 @@ object VivaDashboard {
             if (x.showBodyFat) row("body_fat", Icons.Outlined.MonitorWeight, "Body Fat", of(VivaTrendMetric.BODY_FAT), one, unit = "%")
             else row("lean_mass", Icons.Outlined.MonitorWeight, "Lean Body Mass", of(VivaTrendMetric.LEAN_BODY_MASS), one, unit = "%"),
             row("recovery", Icons.Outlined.FavoriteBorder, "Recovery", daily { it.recovery }, whole, unit = "%"),
-            row("resp", Icons.Outlined.Air, "Respiratory Rate", daily { it.respRateBpm }, one),
+            row("resp", Icons.Outlined.Air, "Respiratory Rate", daily { it.respRateBpm }, one, carry = VivaTrendMetric.RESPIRATORY_RATE),
             row("restorative_pct", Icons.Outlined.Bedtime, "Restorative Sleep (%)", trend(VivaTrendMetric.RESTORATIVE_PERCENT), whole, unit = "%"),
             row("restorative_min", Icons.Outlined.Bedtime, "Restorative Sleep (Hrs)", trend(VivaTrendMetric.RESTORATIVE_SLEEP), clock),
             row("consistency", Icons.Outlined.Bedtime, "Sleep Consistency", of(VivaTrendMetric.SLEEP_CONSISTENCY), whole, unit = "%"),

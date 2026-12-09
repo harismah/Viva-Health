@@ -637,7 +637,7 @@ class WhoopRepository(
         // 500 ms WHOOP 5 beat pays for the statement. iOS runs the same statement from `WhoopStore.insert`.
         val fillTs = rrRows.filter {
             it.rrMs == 500 && (it.srcChannel == RrSourceChannel.WHOOP5_HISTORICAL.code ||
-                it.srcChannel == RrSourceChannel.WHOOP5_STANDARD.code)
+                it.srcChannel == RrSourceChannel.WHOOP5_REALTIME.code || it.srcChannel == RrSourceChannel.WHOOP5_STANDARD.code)
         }.map { it.ts }
         val fillFrom = fillTs.minOrNull()
         val fillTo = fillTs.maxOrNull()

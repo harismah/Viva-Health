@@ -14,11 +14,12 @@ class Whoop5RrFillTest {
 
     @Test
     fun fillStatementsArePinned() {
-        val condition = "rrMs = 500 AND srcChannel IN (5, 7) AND tsSuspect IS NULL AND EXISTS (SELECT 1 FROM " +
-            "hrSample h WHERE h.deviceId = rrInterval.deviceId AND h.ts = rrInterval.ts AND h.bpm < 100)"
+        fun condition(channels: String) = "rrMs = 500 AND srcChannel IN $channels AND tsSuspect IS NULL AND " +
+            "EXISTS (SELECT 1 FROM hrSample h WHERE h.deviceId = rrInterval.deviceId AND h.ts = rrInterval.ts AND h.bpm < 100)"
+        // Viva: the insert-time mark also covers type-40 live (6); the shipped 40->41 migration is unchanged.
         assertEquals("UPDATE rrInterval SET tsSuspect = 1 WHERE deviceId = " +
-            ":deviceId AND ts >= :fromTs AND ts <= :toTs AND " + condition, WHOOP5_RR_FILL_FLAG_SQL)
-        assertEquals("UPDATE rrInterval SET tsSuspect = 1 WHERE " + condition, WHOOP5_RR_FILL_MIGRATION_SQL)
+            ":deviceId AND ts >= :fromTs AND ts <= :toTs AND " + condition("(5, 6, 7)"), WHOOP5_RR_FILL_FLAG_SQL)
+        assertEquals("UPDATE rrInterval SET tsSuspect = 1 WHERE " + condition("(5, 7)"), WHOOP5_RR_FILL_MIGRATION_SQL)
     }
 
     /** The migration runs exactly the pinned statement, and nothing else: data only, no schema change. */

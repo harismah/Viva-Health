@@ -214,8 +214,7 @@ internal object VivaVitals {
             .associateBy { it.key }
         val fahrenheit = UnitPrefs.temperature(context) == com.noop.ui.TemperatureUnit.FAHRENHEIT
         return order.map { entry ->
-            // Viva: breathing rate has no strap estimate yet, so an older imported night is not shown as tonight's.
-            val reading = readings[entry.key]?.takeUnless { entry.key == "resp" && it.readingDay != null && it.readingDay != logicalDayKeyNow() }
+            val reading = readings[entry.key]
             val raw = reading?.value
             // Viva: an imported night carries absolute degrees; shown, as the reference shows it, as its
             // difference from the average of the 30 nights before.

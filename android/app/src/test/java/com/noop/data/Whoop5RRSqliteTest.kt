@@ -371,14 +371,11 @@ class Whoop5RRSqliteTest {
         assertNull(repo.firstScorableWhoop5RrTs(id))
         // The lower bound sees those same rows: they WERE recorded, they just cannot be read.
         assertEquals(100L, repo.firstRecordedRrTs(id))
-        // A type-40 live beat (6) is labelled but is NOT a scoring transport, so it must not count.
-        insertRr(ts = 200L, channel = 6)
-        assertNull(repo.firstScorableWhoop5RrTs(id))
-        // A future-stamped beat is excluded from scoring (#1073), so it cannot name the day either.
+        // A future-stamped beat is excluded from scoring (#1073), so it cannot name the day.
         insertRr(ts = 300L, channel = 7, suspect = 1)
         assertNull(repo.firstScorableWhoop5RrTs(id))
-        // The first genuinely scorable beat, and then an earlier one, which must win.
-        insertRr(ts = 900L, channel = 7)
+        // Viva: a type-40 live beat (6) is a scoring transport, so it names the day; then an earlier one wins.
+        insertRr(ts = 900L, channel = 6)
         assertEquals(900L, repo.firstScorableWhoop5RrTs(id))
         insertRr(ts = 400L, channel = 5)
         assertEquals(400L, repo.firstScorableWhoop5RrTs(id))
@@ -563,7 +560,8 @@ class Whoop5RRSqliteTest {
         assertEquals(listOf(1000), read(to = 199, limit = 1).map { it.rrMs })
         sql("UPDATE rrInterval SET tsSuspect = 1 WHERE ts = 200")
         assertEquals(listOf(1000), read(limit = 1).map { it.rrMs })
-        assertTrue(read(from = 201).isEmpty())
+        // Viva: type-40 live (6) is scorable, so a window holding only it reads it.
+        assertEquals(listOf(800), read(from = 201).map { it.rrMs })
     }
 
     @Test fun zeroInsertPromotionRestoresOrderAndInvalidatesBothCaches() = runBlocking {
@@ -769,7 +767,7 @@ class Whoop5RRSqliteTest {
                 RrRow(fillT0 + 1, 500, RrSourceChannel.WHOOP5_STANDARD),     // fill at 99 bpm: marked
                 RrRow(fillT0 + 2, 500, RrSourceChannel.WHOOP5_STANDARD),     // 100 bpm: a beat, kept
                 RrRow(fillT0 + 3, 501, RrSourceChannel.WHOOP5_HISTORICAL),   // not 500
-                RrRow(fillT0 + 4, 500, RrSourceChannel.WHOOP5_REALTIME),     // channel 6 is never scored
+                RrRow(fillT0 + 4, 500, RrSourceChannel.WHOOP5_REALTIME),     // fill on type-40 live: marked
                 RrRow(fillT0 + 5, 500, RrSourceChannel.WHOOP4_HISTORICAL),   // a WHOOP 4.0
                 RrRow(fillT0 + 6, 500),                                      // no transport label
                 RrRow(fillT0 + 8, 500, RrSourceChannel.WHOOP5_HISTORICAL),   // no heart rate that second
@@ -777,7 +775,7 @@ class Whoop5RRSqliteTest {
         ), id)
         val rows = storedFillMarks()
         assertEquals("nothing deleted", 9, rows.size)
-        assertEquals(listOf(listOf(0L, 500L), listOf(1L, 500L)), rows.filter { it[2] == 1L }.map { it.take(2) })
+        assertEquals(listOf(listOf(0L, 500L), listOf(1L, 500L), listOf(4L, 500L)), rows.filter { it[2] == 1L }.map { it.take(2) })
     }
 
     @Test fun whoop5FillIsNotScoredButStaysOnDisk() = runBlocking {

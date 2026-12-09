@@ -137,9 +137,12 @@ internal const val RAW_RR_INTERVALS_SQL =
  *  of these present, and [FIRST_SCORABLE_WHOOP5_RR_SQL] reports when the first of them was banked, so
  *  the day the app tells a wearer its scoring begins is derived from the same set the scoring uses. Two
  *  literals would let those drift apart silently, and the drift would show as an explanation that names
- *  the wrong date. Type-40 live (6) is deliberately absent: it is a labelling channel that standard BLE
- *  (7) already covers beat for beat. Twin of Swift `WhoopStore.scorableWhoop5Channels`. */
-internal const val SCORABLE_WHOOP5_CHANNELS = "(5, 7)"
+ *  the wrong date. Viva: type-40 live (6) is scorable too. With continuous HRV capture on, a 5.0 / MG sends
+ *  its live beats there and not on standard BLE (7), so leaving it out scored every night from the sparse
+ *  history copy (about a tenth of the beats): no respiratory rate, and nightly HRV 4.4 ms RMS from the
+ *  reference app over 15 nights against 1.9 ms on channel 6. Still one transport per window (the densest),
+ *  so 6 and 7 never stack. The Swift twin `WhoopStore.scorableWhoop5Channels` still reads (5, 7). */
+internal const val SCORABLE_WHOOP5_CHANNELS = "(5, 6, 7)"
 
 /**
  * Viva: one WHOOP 5 transport per window, the one holding the MOST beats there (lower code on a tie). The
@@ -224,12 +227,13 @@ internal const val PROMOTE_WHOOP5_RR_SOURCE_SQL =
 /**
  * #2371: marks the strap's 500 ms fill beats in one device's ts window, after a batch that carries a 500 ms
  * WHOOP 5 beat. A WHOOP 5/MG emits an exact 500 ms interval as a filler at rest on v18 history (5) and
- * standard BLE (7); split by the strap's own heart rate in the same second, it is 33-37 times as common as
+ * standard BLE (7), and (Viva) on type-40 live (6), where 4,747 of 4,777 exact 500 ms beats sat under 100 bpm,
+ * about 100 times its neighbours; the Swift twin and the 40->41 migration still cover (5, 7) only. Split by the strap's own heart rate in the same second, it is 33-37 times as common as
  * its neighbours at 80-94 bpm and no more common from 100 bpm up. The row is MARKED `tsSuspect = 1` (every
  * scoring read filters it, #1073), never deleted. One literal, so the parity ledger can compare it with the
  * Swift twin `WhoopStore.whoop5RrFillFlagSQL`, which carries the full evidence.
  */
-internal const val WHOOP5_RR_FILL_FLAG_SQL = "UPDATE rrInterval SET tsSuspect = 1 WHERE deviceId = :deviceId AND ts >= :fromTs AND ts <= :toTs AND rrMs = 500 AND srcChannel IN (5, 7) AND tsSuspect IS NULL AND EXISTS (SELECT 1 FROM hrSample h WHERE h.deviceId = rrInterval.deviceId AND h.ts = rrInterval.ts AND h.bpm < 100)"
+internal const val WHOOP5_RR_FILL_FLAG_SQL = "UPDATE rrInterval SET tsSuspect = 1 WHERE deviceId = :deviceId AND ts >= :fromTs AND ts <= :toTs AND rrMs = 500 AND srcChannel IN (5, 6, 7) AND tsSuspect IS NULL AND EXISTS (SELECT 1 FROM hrSample h WHERE h.deviceId = rrInterval.deviceId AND h.ts = rrInterval.ts AND h.bpm < 100)"
 
 /**
  * Marks every stored fill beat once, in MIGRATION_40_41: the condition of [WHOOP5_RR_FILL_FLAG_SQL] over the
