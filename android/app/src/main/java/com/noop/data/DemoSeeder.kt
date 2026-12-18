@@ -101,6 +101,7 @@ object DemoSeeder {
 
         var weight = 79.5
         var fitness = 0.0 // slow upward drift: HRV rises, resting-HR falls, VO2max climbs
+        val pastHrv = ArrayList<Double>(DAYS)
 
         for (i in 0 until DAYS) {
             val date = startDay.plusDays(i.toLong())
@@ -110,7 +111,7 @@ object DemoSeeder {
 
             // --- training load for the day ---
             val trains = if (weekend) rng.nextDouble() < 0.40 else rng.nextDouble() < 0.62
-            val nWorkouts = if (!trains) 0 else if (rng.nextDouble() < 0.22) 2 else 1
+            val nWorkouts = if (trains) 1 else 0   // one a day: two same-sport sessions overlapped on the timeline
 
             // --- sleep architecture ---
             val totalSleep = gauss(rng, 430.0, 35.0).coerceIn(300.0, 540.0)
@@ -129,11 +130,14 @@ object DemoSeeder {
             val skinTempDev = gauss(rng, 0.0, 0.25).coerceIn(-1.2, 1.4)
             val resp = gauss(rng, 14.6, 0.9).coerceIn(11.0, 19.0)
 
-            // --- recovery: a function of HRV, sleep quality and resting-HR ---
-            val recovery = (
-                40 + (hrv - 70) * 0.55 + (efficiency - 85) * 0.6 + (totalSleep - 420) * 0.03 -
-                    (rhr - 55) * 1.4 - disturbances * 0.8 + gauss(rng, 0.0, 5.0)
-                ).coerceIn(8.0, 99.0)
+            // --- sleep and recovery scored by the app's own formulas, so the two always agree with what it shows ---
+            val demoNeedMin = (totalSleep + gauss(rng, 25.0, 20.0)).coerceIn(420.0, 560.0)
+            val consistency = gauss(rng, 80.0, 8.0).coerceIn(40.0, 100.0)
+            val sleepPerf = com.noop.analytics.RestScorer.performance(totalSleep, demoNeedMin, consistency, efficiency) ?: 0.0
+            val recovery = (com.noop.analytics.VivaRecovery.score(hrv, pastHrv, sleepPerf, consistency)
+                ?: (40 + (hrv - 70) * 0.55 + (efficiency - 85) * 0.6 + gauss(rng, 0.0, 5.0)))   // first nights, no history yet
+                .coerceIn(8.0, 99.0)
+            pastHrv += hrv
 
             // --- strain (Effort): workout-driven, rescaled 0–21 → 0–100 (×100/21) so demo
             // Effort sits on the new scale ---
@@ -175,11 +179,8 @@ object DemoSeeder {
             )
             // Export-verbatim sleep figures (same metricSeries keys the importers write), so
             // the demo Sleep tiles exercise the prefer-imported path.
-            val demoNeedMin = (totalSleep + gauss(rng, 25.0, 20.0)).coerceIn(420.0, 560.0)
-            series.add(MetricSeriesRow(WHOOP, day, "sleep_performance",
-                round1((totalSleep / demoNeedMin * 100.0).coerceAtMost(100.0))))
-            series.add(MetricSeriesRow(WHOOP, day, "sleep_consistency",
-                round1(gauss(rng, 80.0, 8.0).coerceIn(40.0, 100.0))))
+            series.add(MetricSeriesRow(WHOOP, day, "sleep_performance", round1(sleepPerf)))
+            series.add(MetricSeriesRow(WHOOP, day, "sleep_consistency", round1(consistency)))
             series.add(MetricSeriesRow(WHOOP, day, "sleep_need_min", round1(demoNeedMin)))
             series.add(MetricSeriesRow(WHOOP, day, "sleep_debt_min",
                 round1((demoNeedMin - totalSleep).coerceAtLeast(0.0))))

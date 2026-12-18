@@ -1427,7 +1427,8 @@ fun TodayScreen(
                 metric = stepResolvedDisplayMetric?.let { com.noop.ui.viva.VivaVitals.withSpo2Estimate(listOf(it), spo2Estimate).single() },
                 days = vivaDays,
                 sleepPercent = restScoreForDay,
-                effort = effortForDay.takeUnless { selectedDayOffset == 0 && todayStrainPartial },
+                // The demo has no heart rate today, only its seeded day, which is whole by construction.
+                effort = effortForDay.takeUnless { selectedDayOffset == 0 && todayStrainPartial && !com.noop.BuildConfig.ENABLE_DEMO },
                 stress = stressToday,
                 calibrationNights = recoveryCalibration,
                 workouts = footer.recentWorkouts,
@@ -1472,8 +1473,10 @@ fun TodayScreen(
                 val openStrap = { onOpenRoute(com.noop.ui.viva.VivaShell.DEVICE_SETTINGS) }
                 when (
                     val battery = HeaderBatteryDisplay.resolve(
-                        activeIsWhoop = activeIsWhoop, connected = liveSnap.connected,
-                        strapPct = liveSnap.batteryPct, ringPct = ouraBatteryPct,
+                        // The demo has no strap to ask, so it shows a sample charge.
+                        activeIsWhoop = activeIsWhoop || com.noop.BuildConfig.ENABLE_DEMO,
+                        connected = liveSnap.connected || com.noop.BuildConfig.ENABLE_DEMO,
+                        strapPct = if (com.noop.BuildConfig.ENABLE_DEMO) 82.0 else liveSnap.batteryPct, ringPct = ouraBatteryPct,
                     )
                 ) {
                     HeaderBatteryDisplay.State.NotActiveDevice -> Unit
