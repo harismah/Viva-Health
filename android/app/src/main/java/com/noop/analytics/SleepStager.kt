@@ -166,9 +166,6 @@ object SleepStager {
      *  confirm a borderline morning re-onset (H7). Mirrors Swift `bandStateAsleep`. (#531 / H8 consume) */
     const val bandStateAsleep: Int = 2
 
-    /** Band sleep_state "still": lying motionless, not yet scored asleep. */
-    const val bandStateStill: Int = 1
-
     /** Fraction of a suspected-morning-stillness block's epochs whose persisted band sleep_state must read
      *  "asleep" ([bandStateAsleep]) for the strap's OWN signal to CONFIRM a genuine re-onset and KEEP the
      *  block even when its HR dip is borderline. A real second sleep the strap itself scored asleep is a
@@ -1400,12 +1397,7 @@ object SleepStager {
             ?: return null
         val wake = (reach downTo onset).firstOrNull { sorted[it].second == bandStateAsleep && mostlyAsleep(ts[it] - sustainS, ts[it]) }
             ?: return null
-        // The strap reads "still" for ~12 min before it calls a wearer asleep, so on a band that streams
-        // every second the flip lags the reference app's onset by that long: search the still run too.
-        var settle = onset
-        while (settle > first && sorted[settle - 1].second == bandStateStill && ts[settle] - ts[settle - 1] <= maxGapS) settle--
-        val onsetFrom = if (settle < onset) ts[settle] else ts[maxOf(onset - 1, 0)]
-        val start = if (onset > first) hrEdgeInGap(hr, onsetFrom, ts[onset], onset = true) ?: (onsetFrom + ts[onset]) / 2 else p.start
+        val start = if (onset > first) hrEdgeInGap(hr, ts[onset - 1], ts[onset], onset = true) ?: (ts[onset - 1] + ts[onset]) / 2 else p.start
         val end = when {
             wake < last -> hrEdgeInGap(hr, ts[wake], ts[wake + 1], onset = false) ?: (ts[wake] + ts[wake + 1]) / 2
             wake == last -> p.end

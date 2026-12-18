@@ -80,19 +80,6 @@ class BandSpanTrimTest {
     }
 
     @Test
-    fun onAStreamingBandTheOnsetIsWhereHeartRateSettlesInTheStillRunBeforeTheFlip() {
-        // One reading a second: wake, then "still" from hour 2 until the strap flips to asleep at 3:12.
-        val flip = 3 * hour + 720
-        val states = (0 until 11 * hour).map { it to if (it < 2 * hour) 0 else if (it < flip) SleepStager.bandStateStill else asleep }
-        // Heart rate settles 40 minutes into the still run (a short lie-awake), and 12 minutes before the flip.
-        for (settle in listOf(2 * hour + 2400, flip - 720)) {
-            val hr = (0 until 11 * hour step 5).map { com.noop.data.HrSample(deviceId = "t", ts = it, bpm = if (it < settle) 70 else 55) }
-            val start = SleepStager.bandTrimmedPeriod(run(0, 11 * hour), states, hr = hr)!!.start
-            assertTrue("onset $start should be within a minute of $settle", kotlin.math.abs(start - settle) <= 60)
-        }
-    }
-
-    @Test
     fun sleepingHeartRateIsTheNightsTypicalLowNotItsFloor() {
         // Ten five-minute bins whose means run 50 to 59 bpm, one sample every five seconds.
         val hr = (0 until 10).flatMap { bin ->
