@@ -56,8 +56,8 @@ object VivaLineChart {
      */
     fun bounds(values: List<Double>, range: ClosedFloatingPointRange<Double>? = null): ClosedFloatingPointRange<Double> {
         if (range != null) return range
-        val low = values.minOrNull() ?: return 0.0..1.0
-        val high = values.maxOrNull() ?: return 0.0..1.0
+        val low = values.filterNot { it.isNaN() }.minOrNull() ?: return 0.0..1.0
+        val high = values.filterNot { it.isNaN() }.maxOrNull() ?: return 0.0..1.0
         if (high <= low) return 0.0..1.0
         val pad = (high - low) * 0.1
         return (low - pad)..(high + pad)
@@ -131,10 +131,14 @@ fun VivaLineChart(
                     }
                     if (values.size > 1) {
                         val line = Path()
+                        var penDown = false
                         values.forEachIndexed { index, value ->
+                            // A NaN is a step with no reading: lift the pen so the gap shows.
+                            if (value.isNaN()) { penDown = false; return@forEachIndexed }
                             val x = size.width * index / (values.size - 1)
                             val y = size.height * (1f - ((value.coerceIn(bounds.start, bounds.endInclusive) - bounds.start) / span).toFloat())
-                            if (index == 0) line.moveTo(x, y) else line.lineTo(x, y)
+                            if (penDown) line.lineTo(x, y) else line.moveTo(x, y)
+                            penDown = true
                         }
                         if (fill) {
                             val area = Path().apply {

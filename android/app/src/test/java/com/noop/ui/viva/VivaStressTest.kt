@@ -90,4 +90,15 @@ class VivaStressTest {
         val points = listOf(VivaStress.Point(86_400L, 2.0), VivaStress.Point(0L, 1.0), VivaStress.Point(600L, 0.0))
         assertEquals(listOf(0.5, 2.0), VivaStress.dailyMeans(points, zone))
     }
+
+    @Test
+    fun theDrawnTraceSpansClockTimeWithItsGapsLeftEmpty() {
+        // Readings at 2 and 6 minutes past the window start only; the window opens at minute 0.
+        val now = VivaStressNow(listOf(VivaStress.Point(1_200L, 1.0), VivaStress.Point(1_440L, 2.0)), emptyList())
+        val drawn = now.gridded(from = 1_000L)
+        assertEquals(listOf(960L, 1_080L, 1_200L, 1_320L, 1_440L), drawn.points.map { it.ts })
+        assertTrue(drawn.levels[0].isNaN() && drawn.levels[1].isNaN() && drawn.levels[3].isNaN())
+        assertEquals(listOf(1.0, 2.0), listOf(drawn.levels[2], drawn.levels[4]))
+        assertEquals(now.value, drawn.value, 0.0)
+    }
 }

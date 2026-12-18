@@ -166,6 +166,16 @@ internal data class VivaStressNow(val points: List<VivaStress.Point>, val sleeps
     val mean: Double get() = levels.average()
     fun asleep(point: VivaStress.Point): Boolean = sleeps.any { point.ts in it }
 
+    /**
+     * For drawing only: every step from [from] to the newest, a step with no heart rate as NaN, so the
+     * chart spans clock time and shows a gap as a gap. [mean] of the result is NaN; read it from the original.
+     */
+    fun gridded(from: Long): VivaStressNow {
+        val step = VivaStress.BUCKET_SECONDS
+        val byTs = points.associateBy { it.ts }
+        return copy(points = (minOf(from / step * step, points.first().ts)..points.last().ts step step).map { byTs[it] ?: VivaStress.Point(it, Double.NaN) })
+    }
+
     /** The sleep spans as fractions of the trace's width; the steps are drawn evenly spaced. */
     val sleepShading: List<ClosedFloatingPointRange<Float>> get() = shading(sleeps)
 

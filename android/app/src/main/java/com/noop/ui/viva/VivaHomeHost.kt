@@ -217,14 +217,18 @@ fun VivaHomeHost(
     val stressed = when {
         stressLoaded == null -> withVitals.copy(stress = cachedStress, stressLabel = cachedStress?.let { VivaHomeMapper.stressLabel(it) } ?: "Loading")
         stressNow == null -> if (input.dayOffset == 0) withVitals else withVitals.copy(stress = null, stressLabel = VivaHomeMapper.stressLabel(null))
-        input.dayOffset != 0 -> withVitals.copy(stress = stressNow.mean, stressLabel = VivaHomeMapper.stressLabel(stressNow.mean))
-        else -> withVitals.copy(
-            stress = stressNow.value, stressLabel = VivaHomeMapper.stressLabel(stressNow.value), stressTrace = stressNow.levels,
-            stressSpans = VivaHomeMapper.stressSpans(stressNow, input.workouts),
-            stressStart = VivaHomeMapper.clock(stressNow.startTs, zone, Locale.getDefault(), is24Hour),
-            stressUpdated = VivaHomeMapper.clock(stressNow.endTs, zone, Locale.getDefault(), is24Hour),
-            stressTicks = VivaHomeMapper.stressTicks(stressNow.startTs, stressNow.endTs, zone, Locale.getDefault(), is24Hour),
-        )
+        else -> {
+            // Today the window is the last 12 hours, a past day its own day; drawn on clock time, so a gap in heart rate shows as one.
+            val figure = if (input.dayOffset == 0) stressNow.value else stressNow.mean
+            val trace = stressNow.gridded(if (input.dayOffset == 0) stressNow.endTs - VivaStress.HOME_WINDOW_SECONDS else input.selectedDay.atStartOfDay(zone).toEpochSecond())
+            withVitals.copy(
+                stress = figure, stressLabel = VivaHomeMapper.stressLabel(figure), stressTrace = trace.levels,
+                stressSpans = VivaHomeMapper.stressSpans(trace, input.workouts),
+                stressStart = VivaHomeMapper.clock(trace.startTs, zone, Locale.getDefault(), is24Hour),
+                stressUpdated = VivaHomeMapper.clock(trace.endTs, zone, Locale.getDefault(), is24Hour),
+                stressTicks = VivaHomeMapper.stressTicks(trace.startTs, trace.endTs, zone, Locale.getDefault(), is24Hour),
+            )
+        }
     }
     val data = when {
         wakeConfirming -> VivaHomeMapper.awaitingWake(stressed, VivaHomeData.WakeCheckState.CONFIRMING)
