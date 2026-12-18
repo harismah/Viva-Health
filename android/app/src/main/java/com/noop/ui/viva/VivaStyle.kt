@@ -108,6 +108,14 @@ object VivaStyle {
             0.42f to canvasBottom,
             1f to canvasBottom,
         )
+
+    /** Behind the bottom tab bar, as on the reference: the page fades out above the pill and is hidden from it to the screen's edge. */
+    val tabBarScrim: Brush
+        get() = Brush.verticalGradient(
+            0f to Color.Transparent,
+            0.3f to canvasBottom,
+            1f to canvasBottom,
+        )
 }
 
 /**

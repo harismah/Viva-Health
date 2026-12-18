@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CompareArrows
@@ -1086,6 +1087,9 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
                         barHeightPx = it.height
                         BottomBarStyleStore.barHeight = with(density) { it.height.toDp() }
                     }
+                    // Before the insets, so the backdrop runs under the system navigation area to the screen's edge.
+                    .background(com.noop.ui.viva.VivaStyle.tabBarScrim)
+                    .padding(top = 20.dp)
                     .navigationBarsPadding()
                     .padding(bottom = 8.dp),
             )
