@@ -1163,7 +1163,7 @@ object AnalyticsEngine {
     private const val MIN_SKIN_TEMP_SAMPLES_INLINE = 300
 
     /**
-     * Wear-gated mean in-bed skin temperature (°C) for the night, or null when too few worn samples.
+     * Wear-gated median in-bed skin temperature (°C) for the night, or null when too few worn samples.
      * A sample counts when (a) its timestamp falls inside a detected in-bed [sessions] span, (b) a
      * concurrent HR sample reads a worn, alive BPM (the strap streams HR only on-wrist), and (c) the
      * value is in the plausible worn range — so an on-charger interval drifting to ambient (which still
@@ -1523,8 +1523,7 @@ object AnalyticsEngine {
             }
             return false
         }
-        var sum = 0.0
-        var kept = 0
+        val keptC = ArrayList<Double>()
         var notWorn = 0
         var outOfWindow = 0
         var outOfRange = 0
@@ -1544,10 +1543,13 @@ object AnalyticsEngine {
             // identical to the pre-change conversion; WHOOP5 ignores the anchor.
             val c = skinTempCelsius(t.raw, family, anchorRaw ?: Whoop4SkinTemp.ANCHOR_RAW)
             if (c < SKIN_TEMP_MIN_C || c > SKIN_TEMP_MAX_C) { outOfRange++; continue }
-            sum += c
-            kept++
+            keptC.add(c)
         }
-        val mean = if (kept >= minSamples) sum / kept else null
+        val kept = keptC.size
+        // Viva: the MEDIAN, not the mean. Cold dips (an arm out of the covers, the strap shifting) dragged the
+        // mean down; on this wearer's 23 nights the median matched the reference app at r 0.88 / 0.18 C off
+        // against 0.76 / 0.25 for the mean (0.96 / 0.13 over its own sleep window). Field name kept for callers.
+        val mean = if (kept >= minSamples) keptC.sorted().let { s -> if (kept % 2 == 1) s[kept / 2] else (s[kept / 2 - 1] + s[kept / 2]) / 2.0 } else null
         return SkinTempFunnelDiagnostic(
             totalSamples = total, droppedNotWorn = notWorn, droppedOutOfWindow = outOfWindow,
             droppedOutOfRange = outOfRange, kept = kept, minSamples = minSamples, mean = mean,
@@ -1621,18 +1623,45 @@ object RestScorer {
     fun strainNeedMin(strain21: Double?): Double =
         if (strain21 == null) 0.0 else max(0.0, 1.349 * kotlin.math.exp(0.225 * strain21) - 1.99)
 
+    /**
+     * Viva: Sleep Performance as the reference app scores it, from the share of need slept r (at most 1),
+     * bed-time consistency c and sleep efficiency f (both percent; no consistency yet counts as 80):
+     * 71.0 / (1 + e^(-8.35 (r - 0.449))) + 0.191 c + 0.373 f - 33.75, clamped to 0..100.
+     * Constants from github.com/majcheradam/whoop-formulas (MIT), fitted on 404 nights of one wearer. On this
+     * wearer's 24 nights it read 4.0 points off on Viva's inputs (1.8 on the reference app's own), against 4.3
+     * (2.9) for the share-of-need power curve it replaces.
+     */
+    fun performance(asleepMin: Double, needMin: Double, consistencyPct: Double?, efficiencyPct: Double): Double? {
+        if (asleepMin <= 0.0 || needMin <= 0.0) return null
+        val r = kotlin.math.min(asleepMin / needMin, 1.0)
+        return (70.963977 / (1.0 + kotlin.math.exp(-8.351301 * (r - 0.448588))) +
+            0.191134 * (consistencyPct?.takeIf { it > 0.0 } ?: 80.0) + 0.373415 * efficiencyPct - 33.75389).coerceIn(0.0, 100.0)
+    }
+
     /** One night's sleep need and the debt carried inside it, in minutes. */
     class NightNeed(val needMin: Double, val debtMin: Double)
 
+    /** Debt is capped at 7,668,000 ms, the reference app's exact ceiling (github.com/LeonardSEO/wearable5.0, MIT). */
+    const val maxDebtMin: Double = 127.8
+
+    /**
+     * Share of last night's shortfall carried as debt: 9/14 after a night scored over 74, else half
+     * (github.com/majcheradam/whoop-formulas, MIT; right on 16 of this wearer's 19 nights where the two differ).
+     */
+    fun debtShare(previousSleepPerf: Double?): Double = if (previousSleepPerf != null && previousSleepPerf > 74.0) 9.0 / 14.0 else 0.5
+
     /**
      * Viva: tonight's need as the reference app builds it: [baselineNeedMin] + the previous day's strain
-     * ([strainNeedMin]) - that day's naps + debt. Debt is half of last night's shortfall against its base
-     * need plus 0.6 of the debt before (20 reference nights, error 4 min). [previous] null starts with no debt.
+     * ([strainNeedMin]) - that day's naps + debt. Debt is [debtShare] of last night's whole need minus its
+     * asleep minutes, at most [maxDebtMin]. [previous] null starts with no debt.
      * Capped at 12 h only as a guard: the reference reached 10:10 where [maxNeedHours] stopped at 9:30.
      */
-    fun nightNeed(previous: NightNeed?, previousAsleepMin: Double?, previousDayStrain21: Double?, previousNapMin: Double): NightNeed {
+    fun nightNeed(
+        previous: NightNeed?, previousAsleepMin: Double?, previousDayStrain21: Double?, previousNapMin: Double,
+        previousSleepPerf: Double? = null,
+    ): NightNeed {
         val debt = if (previous == null || previousAsleepMin == null) 0.0
-        else max(0.0, 0.505 * (previous.needMin - previous.debtMin - previousAsleepMin) + 0.6 * previous.debtMin)
+        else (debtShare(previousSleepPerf) * (previous.needMin - previousAsleepMin)).coerceIn(0.0, maxDebtMin)
         val base = max(0.0, baselineNeedMin + strainNeedMin(previousDayStrain21) - previousNapMin)
         return NightNeed(min(base + debt, 12 * 60.0), debt)
     }

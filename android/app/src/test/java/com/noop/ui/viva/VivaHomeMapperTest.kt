@@ -79,10 +79,10 @@ class VivaHomeMapperTest {
 
     @Test
     fun stressSpansMarkSleepAndTheActivitiesInsideTheWindow() {
-        // Seven ten-minute steps from 0 to 3600 s; asleep over the first two.
-        val stress = VivaStressNow((0..6).map { VivaStress.Point(it * 600L, 1.0) }, sleeps = listOf(0L..1199L))
+        // Seven two-minute steps from 0 to 720 s; asleep over the first two.
+        val stress = VivaStressNow((0..6).map { VivaStress.Point(it * 120L, 1.0) }, sleeps = listOf(0L..239L))
         fun workout(start: Long, end: Long) = WorkoutRow(deviceId = "x", startTs = start, endTs = end, sport = "Walking", source = "manual")
-        val spans = VivaHomeMapper.stressSpans(stress, listOf(workout(1900, 3100), workout(3650, 3700), workout(-900, -100), workout(9000, 9900)))
+        val spans = VivaHomeMapper.stressSpans(stress, listOf(workout(380, 620), workout(730, 740), workout(-180, -20), workout(1800, 1980)))
         assertEquals(listOf(0f to 1f / 6f, 3f / 6f to 5f / 6f, 5.5f / 6f to 1f), spans.map { it.start to it.end })
         assertEquals(listOf(VivaStyle.sleep, VivaStyle.strain, VivaStyle.strain), spans.map { it.color })
     }
@@ -90,8 +90,8 @@ class VivaHomeMapperTest {
     @Test
     fun stressSpansMarkANapAndEachActivityByItsKind() {
         // Asleep over the first two steps (the night) and steps 3-4 (a nap); one sauna on step 6.
-        val stress = VivaStressNow((0..6).map { VivaStress.Point(it * 600L, 1.0) }, sleeps = listOf(0L..1199L, 1800L..2999L), naps = listOf(1800L..2999L))
-        val sauna = WorkoutRow(deviceId = "x", startTs = 3600, endTs = 3700, sport = "Sauna", source = "manual")
+        val stress = VivaStressNow((0..6).map { VivaStress.Point(it * 120L, 1.0) }, sleeps = listOf(0L..239L, 360L..599L), naps = listOf(360L..599L))
+        val sauna = WorkoutRow(deviceId = "x", startTs = 720, endTs = 740, sport = "Sauna", source = "manual")
         val spans = VivaHomeMapper.stressSpans(stress, listOf(sauna))
         assertEquals(listOf(VivaActivityKind.SLEEP.icon, VivaActivityKind.NAP.icon, VivaActivityKind.SAUNA.icon), spans.map { it.icon })
         assertEquals(listOf(0f to 1f / 6f, 3f / 6f to 4f / 6f), spans.take(2).map { it.start to it.end })
@@ -204,8 +204,8 @@ class VivaHomeMapperTest {
         val w = WorkoutRow(deviceId = "x", startTs = 0, endTs = 600, sport = "Walking", source = "import", durationS = 600.0,
             zonesJSON = """{"zone1":50,"zone2":20,"zone3":0,"zone4":0,"zone5":0}""")
         assertEquals(listOf(3.0, 5.0, 2.0, 0.0, 0.0, 0.0), VivaDashboard.zoneMinutes(w, emptyList(), 55.0, 185.0).map { Math.round(it * 10) / 10.0 })
-        // No shares: 60, 120 and 150 bpm against 55 rest and 185 max are 4, 50 and 73 %HRR.
-        val buckets = listOf(60.0, 120.0, 150.0, 150.0).mapIndexed { i, bpm -> com.noop.data.HrBucket(bucket = i * 150L, avgBpm = bpm, minBpm = bpm, maxBpm = bpm) }
+        // No shares: 60, 113 and 150 bpm against 55 rest and 185 max are 4, 45 and 73 %HRR (zone 1 starts at 40).
+        val buckets = listOf(60.0, 113.0, 150.0, 150.0).mapIndexed { i, bpm -> com.noop.data.HrBucket(bucket = i * 150L, avgBpm = bpm, minBpm = bpm, maxBpm = bpm) }
         assertEquals(listOf(2.5, 2.5, 0.0, 5.0, 0.0, 0.0), VivaDashboard.zoneMinutes(w.copy(zonesJSON = null), buckets, 55.0, 185.0))
         assertTrue(VivaDashboard.isStrength("Weightlifting"))
         assertFalse(VivaDashboard.isStrength("Walking"))

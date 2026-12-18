@@ -22,6 +22,7 @@ import androidx.compose.material.icons.outlined.AddLink
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.PowerSettingsNew
@@ -100,6 +101,9 @@ fun VivaDeviceSettingsScreen(viewModel: AppViewModel, onBack: () -> Unit, onAllD
     var showRename by remember { mutableStateOf(false) }
     var confirmUnpair by remember { mutableStateOf(false) }
     var confirmRestart by remember { mutableStateOf(false) }
+    var confirmRecover by remember { mutableStateOf(false) }
+    var confirmHandBack by remember { mutableStateOf(false) }
+    var canHandBack by remember { mutableStateOf(viewModel.hasRestorePoint()) }
     val puffin = remember { PuffinExperiment.from(context) }
     var broadcastHr by remember { mutableStateOf(puffin.broadcastHr) }
     val lastSync = live.lastSyncAt?.let { VivaHomeMapper.clock(it, ZoneId.systemDefault(), Locale.getDefault(), ClockPrefs.uses24Hour(context)) } ?: "--"
@@ -214,6 +218,16 @@ fun VivaDeviceSettingsScreen(viewModel: AppViewModel, onBack: () -> Unit, onAllD
                 enabled = canCommand && !live.rebootInProgress && live.whoop5Detected && device != null && SourceCoordinator.isWhoop(device),
             ) { confirmRestart = true }
             SettingRow(
+                Icons.Outlined.History, "Recover strap history",
+                "Copy the last 14 days from the strap again, including nights another app already synced.",
+                enabled = canCommand && !live.backfilling && live.whoop5Detected && device != null && SourceCoordinator.isWhoop(device),
+            ) { confirmRecover = true }
+            if (canHandBack) SettingRow(
+                Icons.Outlined.History, "Hand the strap back",
+                "Put the strap's sync point back where it was before the recovery, so another app continues from there.",
+                enabled = canCommand,
+            ) { confirmHandBack = true }
+            SettingRow(
                 Icons.Outlined.Devices, "All devices",
                 "Switch the active strap, see every paired device and manage its recorded data.", onClick = onAllDevices,
             )
@@ -271,6 +285,24 @@ fun VivaDeviceSettingsScreen(viewModel: AppViewModel, onBack: () -> Unit, onAllD
                 }
             },
             onDismiss = { confirmUnpair = false },
+        )
+    }
+    if (confirmHandBack) {
+        ConfirmDialog(
+            title = "Hand the strap back?",
+            message = "The strap goes back to the point it was at before the recovery, and Viva pauses its own syncing for 15 minutes. Open the other app (WHOOP) now so it collects everything since then. Nothing on the strap is erased.",
+            confirmLabel = "Hand back",
+            onConfirm = { viewModel.restoreSyncPoint(); canHandBack = false; confirmHandBack = false },
+            onDismiss = { confirmHandBack = false },
+        )
+    }
+    if (confirmRecover) {
+        ConfirmDialog(
+            title = "Recover the last 14 days?",
+            message = "Close the WHOOP app first and keep the strap near your phone. Viva asks the strap to send its stored history again from 14 days ago, then syncs up to now; this can take two to three hours. Nothing on the strap is erased. If the link drops, the next sync carries on from where it stopped.",
+            confirmLabel = "Recover",
+            onConfirm = { viewModel.recoverHistoryFrom(System.currentTimeMillis() / 1000L - 14 * 86_400L); confirmRecover = false },
+            onDismiss = { confirmRecover = false },
         )
     }
     if (confirmRestart) {

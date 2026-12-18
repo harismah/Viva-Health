@@ -399,16 +399,16 @@ object StrainScorer {
     /**
      * Viva (Android only so far): the load the default method scores, a smooth curve of heart-rate
      * reserve in place of five zones. Strain on the reference app's 0 to 21 axis is
-     * [vivaLogScale] x ln(1 + [vivaLoadScale] x sum over minutes of reserve share ^ 4), with no floor:
-     * rest earns almost nothing, a sauna at 80 % of reserve earns about thirty times a walk at 35 %.
+     * [vivaStrainFloor] + [vivaLogScale] x ln(1 + [vivaLoadScale] x load), load = sum over minutes whose
+     * reserve share x is above [vivaLoadThreshold] of e^([vivaLoadSteepness] (x - 0.5)).
      *
      * Returned as a TRIMP on the Edwards log map, so [strainDenominator], its calibration and every
      * reader of the 0 to 100 axis stay as they are; capped where that map reaches [maxStrain].
      *
-     * shortcut: fitted on eight scored windows of one wearer (four quiet days, a day with a three-hour
-     * gym and sauna evening read twice, that evening alone, one walk): root mean square error 0.8
-     * strain points against 1.5 for the zones, worst window 1.4 high. Refit once more workouts with
-     * minute heart rate exist.
+     * Constants from github.com/majcheradam/whoop-formulas (MIT), fitted on 660 cycles of one wearer. On
+     * this wearer's 21 days, unchanged: 0.74 off the reference app (15 within 0.5) against 1.26 for the
+     * reserve-share-to-the-fourth curve it replaces. Lifting days still read 3 to 4 low: heart rate cannot
+     * see muscular load.
      */
     fun vivaLoadTRIMP(
         hr: List<HrSample>,
@@ -416,16 +416,22 @@ object StrainScorer {
         hrReserve: Double,
         durations: List<Double>,
     ): Double {
+        if (hr.isEmpty()) return 0.0
+        // Each minute at its mean heart rate, weighted by the time its samples cover (1 at 1 Hz; more on a sparse stream).
         var load = 0.0
-        for (i in hr.indices) {
-            val x = pctHRR(hr[i].bpm.toDouble(), restingHR, hrReserve) / 100.0
-            load += x * x * x * x * durations[i]
+        hr.indices.groupBy { hr[it].ts / 60 }.values.forEach { minute ->
+            val x = (minute.sumOf { hr[it].bpm.toDouble() } / minute.size - restingHR) / hrReserve
+            if (x > vivaLoadThreshold) load += exp(vivaLoadSteepness * (x - 0.5)) * minute.sumOf { durations[it] }
         }
-        val exponent = vivaLogScale / whoopMaxStrain * lnStrainDenominator
-        return (exp(exponent * ln(1.0 + vivaLoadScale * load)) - 1.0).coerceAtMost(strainDenominator - 1.0)
+        val strain21 = vivaStrainFloor + vivaLogScale * ln(1.0 + vivaLoadScale * load)
+        // Returned as the TRIMP that [trimpToStrain] maps back to this strain on its 0-100 scale.
+        return (exp(strain21 / whoopMaxStrain * lnStrainDenominator) - 1.0).coerceAtMost(strainDenominator - 1.0)
     }
-    const val vivaLoadScale: Double = 1.65
-    const val vivaLogScale: Double = 4.0
+    const val vivaLoadScale: Double = 0.010644
+    const val vivaLogScale: Double = 8.531223
+    const val vivaStrainFloor: Double = 3.756623
+    const val vivaLoadSteepness: Double = 5.991151
+    const val vivaLoadThreshold: Double = 0.31265
 
     /**
      * Minutes in each Edwards zone, indexed by the zone's own weight: `[0]` is time BELOW zone 1,

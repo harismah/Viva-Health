@@ -30,7 +30,7 @@ class BanisterBaselineTest {
         StrainScorer.strain(hr = hr, maxHR = max, restingHR = rest, method = method, sex = "male")
 
     @Test
-    fun `a sedentary day scores zero under BOTH methods`() {
+    fun `a sedentary day sits at the bottom under BOTH methods`() {
         // The invariant #1545 claimed and did not have: mapping the maximum to 100 puts the two on one
         // axis only if they also agree at the bottom.
         for (frac in listOf(0.0, 0.05, 0.10)) {
@@ -38,8 +38,8 @@ class BanisterBaselineTest {
             val hr = dayAt(frac, 24 * 60)
             val ed = score(hr, StrainScorer.Method.EDWARDS) ?: 0.0
             val ba = score(hr, StrainScorer.Method.BANISTER) ?: 0.0
-            // Viva: the default curve has no floor, so a still day is small rather than exactly zero.
-            assertTrue("edwards @ $frac stays under one strain point: $ed", ed < StrainScorer.effortValueFromWhoopStrain(1.0))
+            // Viva: the default curve starts at its floor, as the reference app does: a still day reads about 3.8 of 21.
+            assertEquals("edwards @ $frac sits on the floor", vivaStrainOfLoad(0.0), ed, 0.01)
             assertEquals("banister @ $frac", 0.0, ba, 0.01)
         }
     }
@@ -52,8 +52,8 @@ class BanisterBaselineTest {
         val hr = dayAt(0.35, 90) + dayAt(0.05, 24 * 60 - 90)
         val ed = score(hr, StrainScorer.Method.EDWARDS) ?: 0.0
         val ba = score(hr, StrainScorer.Method.BANISTER) ?: 0.0
-        // Viva: the default curve credits the 90 minutes at 35% of reserve (share ^ 4 a minute).
-        assertEquals("the default curve credits light work", vivaStrainOfLoad(90 * Math.pow(0.35, 4.0) + 1350 * Math.pow(0.05, 4.0)), ed, 0.3)
+        // Viva: the default curve credits the 90 minutes at 35% of reserve (over its 31% threshold).
+        assertEquals("the default curve credits light work", vivaStrainOfLoad(vivaLoad(90, 0.35) + vivaLoad(1350, 0.05)), ed, 0.3)
         assertTrue("banister must still pay: was $ba", ba > 1.0)
     }
 

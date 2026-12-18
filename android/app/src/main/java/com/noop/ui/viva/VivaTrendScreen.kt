@@ -71,7 +71,7 @@ enum class VivaTrendPeriod(val label: String, val days: Int, val noun: String) {
  */
 @Composable
 fun VivaTrendScreen(viewModel: AppViewModel, initial: VivaTrendMetric, onBack: () -> Unit) {
-    val days by viewModel.recentDays.collectAsStateWithLifecycle()
+    val days by viewModel.vivaDays.collectAsStateWithLifecycle()
     var metric by rememberSaveable { mutableStateOf(initial) }
     var period by rememberSaveable { mutableStateOf(VivaTrendPeriod.WEEK) }
     var page by rememberSaveable { mutableIntStateOf(0) }

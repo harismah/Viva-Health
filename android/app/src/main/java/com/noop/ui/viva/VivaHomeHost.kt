@@ -285,14 +285,10 @@ fun VivaHomeHost(
         ) {
             VivaHomeContent(
                 data, actions, avatar = avatar, battery = battery,
-                // Today only: the upstream detector's suggestion, drawn in this home's look. It shows
-                // nothing unless "auto-detect workouts" is switched on in Settings.
+                // Today only: activities are logged automatically (no card asks first) while "auto-detect
+                // workouts" is on in Settings.
                 suggestion = {
-                    if (input.dayOffset == 0) {
-                        com.noop.ui.AutoWorkoutNudgeCard(viewModel, input.days) { prompt, onSave, onDismiss ->
-                            VivaWorkoutSuggestion(prompt, onSave, onDismiss)
-                        }
-                    }
+                    if (input.dayOffset == 0) com.noop.ui.VivaAutoActivityLogger(viewModel, input.days)
                 },
             )
         }
@@ -421,7 +417,7 @@ object VivaHomeMapper {
         fun marked(spans: List<ClosedFloatingPointRange<Float>>, kind: VivaActivityKind) = spans.map { VivaChartSpan(it.start, it.endInclusive, kind.color, kind.icon) }
         val asleep = marked(stress.nightShading, VivaActivityKind.SLEEP) + marked(stress.napShading, VivaActivityKind.NAP)
         val active = workouts.mapNotNull { workout ->
-            // The trace's steps are evenly spaced, so an activity sits on the steps whose ten minutes it touches.
+            // The trace's steps are evenly spaced, so an activity sits on the steps whose two minutes it touches.
             val first = stress.points.indexOfFirst { it.ts + VivaStress.BUCKET_SECONDS > workout.startTs }
             val end = stress.points.indexOfLast { it.ts < workout.endTs }
             if (first < 0 || end < first) return@mapNotNull null

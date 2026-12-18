@@ -30,25 +30,25 @@ class Vo2maxFallbackTest {
         assertEquals(15.3 * StrainScorer.tanakaHRmax(40.0) / 60.0, vo2!!.value, 1e-6)
     }
 
-    /** Viva: height and weight without a waist select the body-mass-index model, which sees body size. */
+    /** Viva: height and weight without a waist select the Jackson 1990 body-mass-index model, which sees body size. */
     @Test
     fun heightAndWeightWithoutWaist_useTheBodyMassIndexModel() {
         fun vo2(weightKg: Double) = IntelligenceEngine.fitnessAgeRows(
             gate(60), UserProfile(age = 40.0, sex = "male", waistCm = 0.0, heightCm = 180.0, weightKg = weightKg),
             "my-whoop-noop", "2026-08-15").first { it.key == "vo2max_est" }.value
-        val paIndex = FitnessAgeEngine.physicalActivityIndexFromStrain(7, 50.0)
         val bmi = 81.0 / (1.8 * 1.8)   // 25.0
-        assertEquals(92.05 - 0.327 * 40.0 - 0.933 * bmi - 0.167 * 60.0 + 0.257 * paIndex, vo2(81.0), 1e-6)
+        assertEquals(FitnessAgeEngine.estimateVO2maxJackson(40.0, "male", bmi, FitnessAgeEngine.defaultActivityRating), vo2(81.0), 1e-6)
         assertTrue("a heavier wearer of the same height scores lower", vo2(97.2) < vo2(81.0) && vo2(64.8) > vo2(81.0))
         val rows = IntelligenceEngine.fitnessAgeRows(gate(60),
             UserProfile(age = 40.0, sex = "male", waistCm = 0.0, heightCm = 180.0, weightKg = 81.0), "c", "2026-08-15")
-        assertEquals("nes", IntelligenceEngine.vo2MaxProvenance(rows, 0.0, "c", heightWeightKnown = true).single().sourceId)
+        assertEquals("jackson", IntelligenceEngine.vo2MaxProvenance(rows, 0.0, "c", heightWeightKnown = true).single().sourceId)
     }
 
     @Test
     fun waistSet_usesTheNesWaistBasedEstimate() {
         val noWaist = UserProfile(age = 40.0, sex = "male", waistCm = 0.0)
-        val withWaist = UserProfile(age = 40.0, sex = "male", waistCm = 90.0, heightCm = 175.0, weightKg = 80.0)
+        // A waist without height and weight: the Nes waist model (height and weight select Jackson 1990).
+        val withWaist = UserProfile(age = 40.0, sex = "male", waistCm = 90.0, heightCm = 0.0, weightKg = 0.0)
         val uth = IntelligenceEngine.fitnessAgeRows(gate(60), noWaist, "my-whoop-noop", "2026-08-15")
             .first { it.key == "vo2max_est" }.value
         val nes = IntelligenceEngine.fitnessAgeRows(gate(60), withWaist, "my-whoop-noop", "2026-08-15")
@@ -64,7 +64,7 @@ class Vo2maxFallbackTest {
     fun newlyComputedPoint_recordsTheEstimatorUsedAtComputeTime() {
         val computedId = "my-whoop-noop"
         val noWaist = UserProfile(age = 40.0, sex = "male", waistCm = 0.0)
-        val withWaist = UserProfile(age = 40.0, sex = "male", waistCm = 90.0)
+        val withWaist = UserProfile(age = 40.0, sex = "male", waistCm = 90.0, heightCm = 0.0, weightKg = 0.0)
         val uthRows = IntelligenceEngine.fitnessAgeRows(gate(60), noWaist, computedId, "2026-08-15")
         val nesRows = IntelligenceEngine.fitnessAgeRows(gate(60), withWaist, computedId, "2026-08-22")
 

@@ -51,10 +51,25 @@ class VivaStressTest {
     }
 
     @Test
-    fun bandMinutesCountTenMinutesAStep() {
-        val points = listOf(0.2, 0.9, 1.0, 1.99, 2.0, 2.8).mapIndexed { i, level -> VivaStress.Point(i * 600L, level) }
-        assertEquals(listOf(20, 20, 20), VivaStress.bandMinutes(points))
+    fun bandMinutesCountTwoMinutesAStep() {
+        val points = listOf(0.2, 0.9, 1.0, 1.99, 2.0, 2.8).mapIndexed { i, level -> VivaStress.Point(i * 120L, level) }
+        assertEquals(listOf(4, 4, 4), VivaStress.bandMinutes(points))
         assertEquals(listOf(0, 0, 0), VivaStress.bandMinutes(emptyList()))
+    }
+
+    @Test
+    fun breakdownSplitsTheDayAndComparesWithTypical() {
+        // Six two-minute steps: asleep over the first two, an activity over steps 4-5, one step outside the span.
+        val now = VivaStressNow(listOf(0.3, 0.5, 1.5, 2.5, 2.2, 1.2, 0.1).mapIndexed { i, l -> VivaStress.Point(i * 120L, l) }, listOf(0L..239L))
+        val b = VivaStress.breakdown(now, activities = listOf(480L..719L), from = 0L, to = 720L)
+        assertEquals(listOf(4, 4, 4), b.total)
+        assertEquals(listOf(0, 2, 2), b.nonActivity)
+        assertEquals(listOf(4, 0, 0), b.sleep)
+        assertEquals(listOf(3, 2, 0), VivaStress.typical(listOf(listOf(2, 1, 0), listOf(4, 3, 0))))
+        assertEquals(null, VivaStress.typical(emptyList()))
+        assertEquals(61, VivaStress.versus(552, 343))
+        assertEquals(-100, VivaStress.versus(0, 40))
+        assertEquals(null, VivaStress.versus(5, 0))
     }
 
     @Test

@@ -170,6 +170,9 @@ enum class CommandNumber(val rawValue: Int) {
     // chunk so the strap may trim it; payload = [0x01] + the verbatim 8-byte HISTORY_END end_data.
     // Port of Swift `WhoopCommand.historicalDataResult` (whoop_protocol.json: 23 HISTORICAL_DATA_RESULT).
     HISTORICAL_DATA_RESULT(23),
+    // Viva: moves the strap's read pointer so a GET_DATA_RANGE reports that page's stored time. Changes no data;
+    // a transfer resets the pointer to trim. Sent only while a history recovery searches ([com.noop.ble.HistoryRewind]).
+    SET_READ_POINTER(33),
     GET_BATTERY_LEVEL(26),
     // REBOOT_STRAP (29) — restart the strap. Empty body (the official app's builder passes a null
     // payload). The strap drops the link and re-advertises after boot; stored data is KEPT

@@ -51,8 +51,8 @@ class EffortMethodThreadingTest {
             profile = profile(), maxHROverride = 190.0,
         ).strain
         assertEquals(score(StrainScorer.Method.EDWARDS) ?: -1.0, implicit ?: -2.0, 1e-12)
-        // Viva: an hour at 45% of reserve scores on the default curve (share ^ 4 a minute).
-        assertEquals(vivaStrainOfLoad(60 * Math.pow(0.45, 4.0)), implicit ?: -1.0, 1.0)
+        // Viva: an hour at 45% of reserve scores on the default curve (over its 31% threshold).
+        assertEquals(vivaStrainOfLoad(vivaLoad(60, 0.45)), implicit ?: -1.0, 1.0)
     }
 
     /**

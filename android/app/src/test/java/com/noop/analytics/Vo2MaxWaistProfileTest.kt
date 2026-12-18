@@ -73,14 +73,11 @@ class Vo2MaxWaistProfileTest {
      * The fix's actual contract: a profile that carries the waist takes the Nes branch. Pinned by value so
      * "carries the waist" cannot degrade into "happens to produce something".
      */
-    @Test fun aProfileCarryingTheWaistTakesTheNesBranch() {
+    @Test fun withHeightAndWeightTheWaistNoLongerPicksTheModel() {
+        // Viva: height and weight select Jackson 1990 whether or not a waist is known.
         val withWaist = vo2(IntelligenceEngine.fitnessAgeRows(week(), profile(92.0), computedId, satKey))
-        val nes = FitnessAgeEngine.compute(
-            age = 40.0, sex = "male", restingHR = 43.0,
-            paIndex = FitnessAgeEngine.physicalActivityIndexFromStrain(7, 120.0),
-            waistCm = 92.0,
-        )?.vo2max
-        assertNotNull(nes)
-        assertEquals(nes!!, withWaist!!, 0.001)
+        val without = vo2(IntelligenceEngine.fitnessAgeRows(week(), profile(0.0), computedId, satKey))
+        assertNotNull(withWaist)
+        assertEquals(without!!, withWaist!!, 0.0)
     }
 }

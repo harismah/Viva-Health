@@ -1011,6 +1011,12 @@ class WhoopBleClient(
          * Generous (60s, not 20s) because the type-43 raw flood eats BLE airtime between chunks.
          */
         private const val BACKFILL_IDLE_TIMEOUT_MS = 60_000L
+        /** Upper bound on the syncs one history recovery may start (a 20-day re-read is one long sync). */
+        private const val MAX_RECOVERY_SYNCS = 200
+
+        /** How long Viva leaves the strap to another app after handing it back. */
+        private const val HANDBACK_HOLD_MS = 15L * 60_000L
+
         /** Deferral before the first connect-time offload, so SET_CLOCK/GET_DATA_RANGE round-trip first. */
         private const val INITIAL_BACKFILL_DELAY_MS = 1_500L
         /** 5/MG fail-open gate: how long to wait for a GET_DATA_RANGE SUCCESS before requesting
@@ -3373,6 +3379,110 @@ class WhoopBleClient(
         }
     }
 
+    /** Viva history recovery: true from its page search until its last sync ends; gates SET_READ_POINTER in [send]. */
+    @Volatile
+    private var historyRecovery = false
+
+    /** Page + wrap acknowledged in place of the next sync's first chunk, which moves the strap's trim back there. */
+    @Volatile
+    private var recoveryRewind: ByteArray? = null
+
+    /** Syncs the recovery may still start; it stops early once a sync after the rewind brings nothing. */
+    private var recoveryKicksLeft = 0
+    private var recoverySessions = 0
+
+    /** The GET_DATA_RANGE reply a recovery step waits on, completed from the range branch of the notify path. */
+    @Volatile
+    private var rangeReply: kotlinx.coroutines.CompletableDeferred<ByteArray>? = null
+
+    /**
+     * Viva: re-read the strap's history from [fromTs] (unix s), including pages another app already synced
+     * ([HistoryRewind]). Finds the page by its stored time, then runs a sync whose first acknowledgement points
+     * trim at that page; the syncs that follow run to the head, which leaves trim where a normal sync leaves it.
+     * A dropped link leaves trim older, and the next sync carries on from there. Manual and WHOOP 5/MG only.
+     */
+    fun recoverHistoryFrom(fromTs: Long) {
+        val s = _state.value
+        if (connectedFamily != DeviceFamily.WHOOP5 || !s.connected || !s.bonded || backfilling || historyRecovery) {
+            log("History recovery: not started (needs a connected, bonded WHOOP 5/MG with no sync running)")
+            return
+        }
+        historyRecovery = true
+        ioScope.launch {
+            var started = false
+            try {
+                val range = recoveryRange()
+                    ?: return@launch log("History recovery: the strap did not report its range")
+                // Keep the earliest point: a second recovery before a hand-back must not overwrite the first.
+                if (!recoveryPrefs.contains("page")) recoveryPrefs.edit().putLong("page", range.trim).putLong("wrap", range.wrap).apply()
+                val behind = HistoryRewind.findDistance({ b -> pageTime(HistoryRewind.pageWrap(b, range)) }, fromTs, range.capacity)
+                    ?: return@launch log("History recovery: no page with a stored time near that date")
+                if (behind <= (range.write - range.trim + range.capacity) % range.capacity) {
+                    return@launch log("History recovery: that date is not older than the last sync; nothing to re-read")
+                }
+                val (page, wrap) = HistoryRewind.pageWrap(behind, range)
+                log(
+                    "History recovery: start page $page wrap $wrap stored at " +
+                        "${java.time.Instant.ofEpochSecond(pageTime(page to wrap))}, $behind pages behind the head " +
+                        "(trim was ${range.trim} wrap ${range.wrap})",
+                )
+                recoveryKicksLeft = MAX_RECOVERY_SYNCS
+                recoverySessions = 0
+                recoveryRewind = HistoryRewind.position(page, wrap)
+                handler.post { requestSync(BackfillTrigger.AUTO_CONTINUE) }
+                started = true
+            } finally {
+                if (!started) historyRecovery = false
+            }
+        }
+    }
+
+    /** Where a recovery found the strap's trim, kept so the strap can be handed back there ([restoreSyncPoint]). */
+    private val recoveryPrefs get() = context.getSharedPreferences("viva_history_recovery", android.content.Context.MODE_PRIVATE)
+
+    /** True while the next acknowledgement puts trim back at the saved point instead of re-reading. */
+    @Volatile
+    private var restoringSyncPoint = false
+
+    /** Viva starts no history sync before this (ms): after a hand-back the other app syncs first. */
+    @Volatile
+    private var holdSyncUntilMs = 0L
+
+    /** Whether a recovery left a point to hand the strap back to. */
+    fun hasRestorePoint(): Boolean = recoveryPrefs.contains("page")
+
+    /**
+     * Viva: hand the strap back after a recovery. The next acknowledgement puts trim at the point the
+     * recovery started from, the transfer is aborted, and Viva holds its own syncs for [HANDBACK_HOLD_MS], so
+     * an app that synced before the recovery (the reference app) continues from where it stopped and the
+     * history both already hold is not served again. Nothing on the strap is erased.
+     */
+    fun restoreSyncPoint() {
+        val prefs = recoveryPrefs
+        if (!prefs.contains("page") || connectedFamily != DeviceFamily.WHOOP5 || !_state.value.connected) {
+            log("History recovery: no hand-back (no saved point, or no WHOOP 5/MG connected)")
+            return
+        }
+        recoveryKicksLeft = 0
+        restoringSyncPoint = true
+        recoveryRewind = HistoryRewind.position(prefs.getLong("page", 0L), prefs.getLong("wrap", 0L))
+        log("History recovery: handing back to page ${prefs.getLong("page", 0L)} wrap ${prefs.getLong("wrap", 0L)}")
+        if (!backfilling) handler.post { requestSync(BackfillTrigger.AUTO_CONTINUE) }
+    }
+
+    /** The stored time of one ring page: point the read pointer there, then read it back from the range reply. */
+    private suspend fun pageTime(pageWrap: Pair<Long, Long>): Long {
+        handler.post { send(CommandNumber.SET_READ_POINTER, HistoryRewind.position(pageWrap.first, pageWrap.second), withResponse = true) }
+        delay(150)
+        return recoveryRange()?.pointerTime ?: 0L
+    }
+
+    private suspend fun recoveryRange(): HistoryRewind.Range? {
+        val reply = kotlinx.coroutines.CompletableDeferred<ByteArray>().also { rangeReply = it }
+        handler.post { send(CommandNumber.GET_DATA_RANGE, byteArrayOf(), withResponse = true) }
+        return kotlinx.coroutines.withTimeoutOrNull(3_000) { reply.await() }?.let(HistoryRewind::parse).also { rangeReply = null }
+    }
+
     /** True while a historical offload is in progress (offload frames route to the Backfiller). */
     @Volatile
     private var backfilling = false
@@ -4497,6 +4607,8 @@ class WhoopBleClient(
                 ) && ecgProbeArmed) &&
                 cmd != CommandNumber.SET_CLOCK && cmd != CommandNumber.GET_CLOCK &&
                 cmd != CommandNumber.GET_DATA_RANGE &&
+                // Viva history recovery: read-pointer moves only while its page search runs.
+                !(cmd == CommandNumber.SET_READ_POINTER && historyRecovery) &&
                 cmd != CommandNumber.SET_ALARM_TIME && cmd != CommandNumber.DISABLE_ALARM &&
                 // REBOOT_STRAP (29) over puffin: opcode shared with 4.0, framing is the puffin form built
                 // below. NOT hardware-confirmed on 5/MG — rebootStrap() logs the COMMAND_RESPONSE so a strap
@@ -8348,6 +8460,7 @@ class WhoopBleClient(
                         // an alignment bug rather than at the ack. Skip it here; a SUCCESS frame that will
                         // not decode still logs loudly, which is the case the paragraph above protects.
                         if (!com.noop.protocol.DataRange.isPendingResponse(frame, cmdOff)) {
+                            rangeReply?.complete(frame.copyOf())   // Viva: history recovery waits on this reply
                             val pagesBehind = com.noop.protocol.DataRange.pagesBehind(frame, cmdOff)
                             if (pagesBehind != null) {
                                 log("Strap backlog pages behind: $pagesBehind (#689 — GET_DATA_RANGE ring backlog, diagnostic only)")
@@ -11055,6 +11168,7 @@ class WhoopBleClient(
      * `BLEManager.requestSync`, which recomputes inline the same way.
      */
     private fun requestSync(trigger: BackfillTrigger) {
+        if (System.currentTimeMillis() < holdSyncUntilMs) return   // a hand-back lets the other app sync first
         val s = _state.value
         if (!canRequestSync(s.connected, s.bonded, backfilling)) return
         val clockUntrusted = isFutureDatedNewest(strapNewestTs, System.currentTimeMillis() / 1000L)
@@ -11238,6 +11352,18 @@ class WhoopBleClient(
     private fun exitBackfilling(reason: String) {
         if (!backfilling) return
         backfilling = false
+        // History recovery: keep syncing until a sync after the rewind brings nothing. The first one after it
+        // may come back empty (firmware 50.44 answers the transfer that moved trim with no records).
+        if (historyRecovery) {
+            if (recoveryRewind == null) recoverySessions += 1
+            if (recoveryKicksLeft-- > 0 && (recoveryRewind != null || decodedChunksThisSession > 0 || recoverySessions <= 2)) {
+                handler.postDelayed({ requestSync(BackfillTrigger.AUTO_CONTINUE) }, 2_000)
+            } else {
+                historyRecovery = false
+                recoveryRewind = null
+                log("History recovery: finished after $recoverySessions sync(s)")
+            }
+        }
         refreshConnectionPriority()   // #477: offload done — drop back to idle priority. No-op unless enabled.
         // #533: offload done — hand the PHY back to 1M too, so the 2M preference is BOUNDED to the burst
         // exactly like the priority escalation above. A PHY PERSISTS once negotiated, so without this a link
@@ -11679,6 +11805,21 @@ class WhoopBleClient(
      * metadata.data[10:18]. Port of `BLEManager.ackHistoricalChunk`.
      */
     private fun ackHistoricalChunk(trim: Long, endData: ByteArray) {
+        recoveryRewind?.let { position ->
+            recoveryRewind = null
+            send(CommandNumber.HISTORICAL_DATA_RESULT, byteArrayOf(0x01) + position, withResponse = true)
+            if (restoringSyncPoint) {
+                restoringSyncPoint = false
+                historyRecovery = false
+                recoveryPrefs.edit().clear().apply()
+                holdSyncUntilMs = System.currentTimeMillis() + HANDBACK_HOLD_MS
+                log("History recovery: strap handed back; Viva holds its own syncs for ${HANDBACK_HOLD_MS / 60_000} min")
+                handler.post { abortBackfill() }
+                return
+            }
+            log("History recovery: chunk trim=$trim saved; acknowledged the start page instead, so the strap serves from there")
+            return
+        }
         val payload = ByteArray(1 + endData.size)
         payload[0] = 0x01
         System.arraycopy(endData, 0, payload, 1, endData.size)

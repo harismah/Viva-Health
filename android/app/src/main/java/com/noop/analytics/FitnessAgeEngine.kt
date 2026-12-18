@@ -61,6 +61,44 @@ object FitnessAgeEngine {
         if (isFemale(sex)) 70.77 - 0.244 * age - 0.749 * bmi - 0.107 * restingHR + 0.213 * paIndex
         else 92.05 - 0.327 * age - 0.933 * bmi - 0.167 * restingHR + 0.257 * paIndex
 
+    /**
+     * Viva: Jackson et al. 1990 non-exercise VO₂max (ml/kg/min) from age, sex, body-mass index and the 0-7
+     * NASA/Jackson activity rating ([activityRating]). On one wearer it followed the reference app's own estimate
+     * within about 1.5 across two months of different activity, where the Nes model read 4 to 8 higher.
+     * Published coefficients, not fitted here.
+     */
+    fun estimateVO2maxJackson(age: Double, sex: String, bmi: Double, activityRating: Int): Double =
+        56.363 + 1.921 * activityRating.coerceIn(0, 7) - 0.381 * age - 0.754 * bmi + if (isFemale(sex)) 0.0 else 10.987
+
+    /** Rating used until weekly activity time is known: "over an hour a week of moderate activity". */
+    const val defaultActivityRating = 3
+
+    /**
+     * The NASA/Jackson 0-7 activity rating from weekly hours of moderate (heart-rate zones 1-3) and vigorous
+     * (zones 4-5) activity: any regular vigorous work (10 minutes a week or more) rates 4 to 7 by its
+     * amount, otherwise moderate work rates 1 to 3.
+     */
+    fun activityRating(moderateWeeklyHours: Double, vigorousWeeklyHours: Double): Int = when {
+        vigorousWeeklyHours > 3.0 -> 7
+        vigorousWeeklyHours >= 1.0 -> 6
+        vigorousWeeklyHours >= 0.5 -> 5
+        vigorousWeeklyHours >= 1.0 / 6.0 -> 4
+        moderateWeeklyHours >= 1.0 -> 3
+        moderateWeeklyHours >= 1.0 / 6.0 -> 2
+        else -> 1
+    }
+
+    /**
+     * [activityRating] from logged workouts over [weeks]: each (minutes, average heart rate) counts as
+     * vigorous when the average sits at 80 % of the heart-rate reserve or more, else as moderate. Null with
+     * none logged, so a history from before activities were logged reads as unknown, not as idle.
+     */
+    fun activityRatingFromWorkouts(workouts: List<Pair<Double, Double?>>, restingHr: Double, maxHr: Double, weeks: Double = 4.0): Int? {
+        if (workouts.isEmpty() || maxHr <= restingHr) return null
+        val vigorous = workouts.filter { (_, hr) -> hr != null && (hr - restingHr) / (maxHr - restingHr) >= 0.8 }
+        return activityRating((workouts - vigorous.toSet()).sumOf { it.first } / 60.0 / weeks, vigorous.sumOf { it.first } / 60.0 / weeks)
+    }
+
     /** Self-consistent Fitness Age (years, clamped [20,80]). The waist term cancels:
      *  FA = age + (rhrC·(RHR−RHRref) − paiC·(PAI−PAIref)) / ageC. */
     fun fitnessAge(age: Double, sex: String, restingHR: Double, paIndex: Double): Double {

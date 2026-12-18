@@ -89,21 +89,21 @@ class ChargeEffortRestScoringTest {
     @Test
     fun effort_edwardsZoneGoldens_onZeroHundredScale() {
         // restingHR 60, maxHR 160 → hrReserve 100 → %HRR = bpm − 60.
-        // Viva curve, ten minutes each: 55% of reserve → 17.53
+        // Viva curve, ten minutes each: 55% of reserve → 23.34
         assertEquals(
-            17.53,
+            23.34,
             StrainScorer.strain(hrConstant(115), maxHR = 160.0, restingHR = 60.0)!!,
             EPS,
         )
-        // 75% of reserve → 34.82
+        // 75% of reserve → 33.70
         assertEquals(
-            34.82,
+            33.70,
             StrainScorer.strain(hrConstant(135), maxHR = 160.0, restingHR = 60.0)!!,
             EPS,
         )
-        // 95% of reserve → 50.86
+        // 95% of reserve → 56.35
         assertEquals(
-            50.86,
+            56.35,
             StrainScorer.strain(hrConstant(155), maxHR = 160.0, restingHR = 60.0)!!,
             EPS,
         )
@@ -138,10 +138,10 @@ class ChargeEffortRestScoringTest {
 
     @Test
     fun effort_lightDayHonestlyScoresZeroNotFabricated() {
-        // Viva: light heart rate earns a little and the sparse path must not invent more. With
-        // max 184 / rest 60, twenty minutes at 90 bpm score the same 2.04 on both cadences.
-        assertEquals(2.04, StrainScorer.strain(hrConstant(90, n = 1200), maxHR = 184.0, restingHR = 60.0))
-        assertEquals(2.04, StrainScorer.strain(hrEvery(90, 40), maxHR = 184.0, restingHR = 60.0))
+        // Viva: light heart rate (24% of reserve, under the 31% threshold) earns nothing over the floor, and the sparse
+        // path must not invent more. With max 184 / rest 60, twenty minutes at 90 bpm score the floor on both cadences.
+        assertEquals(17.89, StrainScorer.strain(hrConstant(90, n = 1200), maxHR = 184.0, restingHR = 60.0))
+        assertEquals(17.89, StrainScorer.strain(hrEvery(90, 40), maxHR = 184.0, restingHR = 60.0))
     }
 
     @Test
@@ -291,13 +291,41 @@ class ChargeEffortRestScoringTest {
             com.noop.data.MetricSeriesRow("x", "1970-01-04", "other", 1.0),
         )
         val out = IntelligencePersistence.withNightHistory(rows, dailies, (1..4).map(::night), 0L)
-        // Viva need: 461 base, no strain, no nap, plus debt 0.505 * (461 - 300) carried from the first night;
+        // Viva need: 461 base, no strain, no nap, plus the first night's debt share of its shortfall (461 - 300);
         // three identical nights → consistency 1.
-        val debt = 0.505 * (461.0 - 300.0)
-        val expected = RestScorer.rest(480 * 60.0, 0.95, 0.0, 0.0, sleepNeedHours = (461.0 + debt) / 60.0, consistency = 1.0)!!
+        val debt = RestScorer.debtShare(RestScorer.performance(300.0, 461.0, null, 95.0)) * (461.0 - 300.0)
+        val expected = RestScorer.performance(480.0, 461.0 + debt, 100.0, 95.0)!!
         assertEquals(expected, out[0].value, 1e-9)
         assertEquals(listOf("sleep_performance", "sleep_consistency", "sleep_need_min", "sleep_debt_min", "other"), out.map { it.key })
         listOf(100.0, 461.0 + debt, debt, 1.0).zip(out.drop(1).map { it.value }).forEach { (want, got) -> assertEquals(want, got, 1e-9) }
+    }
+
+    @Test
+    fun nightHistory_keepsDebtAcrossANightWithNoSleepAndIgnoresLieIns() {
+        val day = 86_400L
+        fun daily(d: String, min: Double) = com.noop.data.DailyMetric(deviceId = "x", day = d, totalSleepMin = min, efficiency = 0.95)
+        fun night(d: Int) = com.noop.data.SleepSession(deviceId = "x", startTs = d * day - 6 * 3600, endTs = d * day + 2 * 3600)
+        // A short night (300 min) ending 1970-01-03, a lie-in starting 5 min after it, no sleep ending 01-04.
+        val lieIn = com.noop.data.SleepSession(deviceId = "x", startTs = 2 * day + 2 * 3600 + 300, endTs = 2 * day + 4 * 3600)
+        val dailies = listOf(daily("1970-01-03", 300.0), daily("1970-01-05", 480.0))
+        val rows = listOf(com.noop.data.MetricSeriesRow("x", "1970-01-05", "sleep_performance", 1.0))
+        val out = IntelligencePersistence.withNightHistory(rows, dailies, listOf(night(2), lieIn, night(4)), 0L)
+        // 01-05 still carries 01-03's debt, and the lie-in takes nothing off the need.
+        val debt = RestScorer.debtShare(RestScorer.performance(300.0, 461.0, null, 95.0)) * (461.0 - 300.0)
+        assertEquals(461.0 + debt, out.single { it.key == "sleep_need_min" }.value, 1e-9)
+    }
+
+    @Test
+    fun performance_matchesTheReferenceShape() {
+        // Full need at consistency 80 and efficiency 90 scores ~85; half the need far lower; sleeping past the need adds nothing.
+        assertEquals(85.41, RestScorer.performance(480.0, 480.0, 80.0, 90.0)!!, 0.01)
+        assertEquals(58.13, RestScorer.performance(240.0, 480.0, 80.0, 90.0)!!, 0.01)
+        assertEquals(19.60, RestScorer.performance(60.0, 480.0, 80.0, 90.0)!!, 0.01)
+        assertEquals(RestScorer.performance(480.0, 480.0, 80.0, 90.0)!!, RestScorer.performance(600.0, 480.0, 80.0, 90.0)!!, 0.0)
+        assertEquals(RestScorer.performance(480.0, 480.0, null, 90.0)!!, RestScorer.performance(480.0, 480.0, 80.0, 90.0)!!, 0.0)
+        assertEquals(1.91134, RestScorer.performance(480.0, 480.0, 90.0, 90.0)!! - RestScorer.performance(480.0, 480.0, 80.0, 90.0)!!, 1e-9)
+        assertEquals(3.73415, RestScorer.performance(480.0, 480.0, 80.0, 100.0)!! - RestScorer.performance(480.0, 480.0, 80.0, 90.0)!!, 1e-9)
+        assertNull(RestScorer.performance(0.0, 480.0, 80.0, 90.0))
     }
 
     @Test

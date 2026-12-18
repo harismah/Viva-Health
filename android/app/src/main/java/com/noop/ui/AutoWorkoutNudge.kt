@@ -21,6 +21,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -356,4 +358,65 @@ private suspend fun autoDetectCandidate(
     return candidates
         .filterNot { AutoWorkoutPrefs.isDismissed(it, legacyDismissed, detectedDismissed) }
         .maxByOrNull { it.startSec }
+}
+
+/**
+ * Viva: logs activities automatically, as the reference app does, instead of asking with a card. Each
+ * activity [com.noop.analytics.VivaActivityDetector] finds in the last two days is saved once as a workout of
+ * its kind (Walking, Running, Sauna, Activity) through the manual-workout path, so it can be renamed, edited or
+ * deleted like any other. Its window is remembered in [AutoWorkoutPrefs], so a deleted one is never logged
+ * again; a window overlapping any saved workout or an earlier dismissal is skipped. An activity still under
+ * way is left until it has ended. Inert while "auto-detect workouts" is off.
+ */
+@Composable
+fun VivaAutoActivityLogger(viewModel: AppViewModel, days: List<DailyMetric>) {
+    val context = LocalContext.current
+    val enabled = remember { NoopPrefs.autoDetectWorkouts(context) }
+    if (!enabled) return
+    LaunchedEffect(days) {
+        runCatching { withContext(Dispatchers.IO) { autoLogActivities(viewModel, context, days) } }
+    }
+}
+
+private suspend fun autoLogActivities(viewModel: AppViewModel, context: android.content.Context, days: List<DailyMetric>) {
+    val nowSec = System.currentTimeMillis() / 1000
+    val fromSec = nowSec - AUTO_DETECT_DAYS_BACK * 86_400L
+    val repo = viewModel.repo
+    val strap = viewModel.activeStrapId
+    val hr = repo.hrBucketsUnion(strap, fromSec, nowSec, 60L)
+    if (hr.isEmpty()) return
+    val restingHr = days.lastOrNull { it.restingHr != null }?.restingHr?.toDouble() ?: return
+    val maxHr = ProfileStore.from(context).hrMax.toDouble()
+    val minutes = com.noop.analytics.VivaActivityDetector.minutes(
+        hr,
+        repo.gravitySamplesUnion(strap, fromSec, nowSec, limit = 400_000),
+        repo.stepSamples(strap, fromSec, nowSec, limit = 400_000),
+        repo.skinTempSamples(strap, fromSec, nowSec, limit = 400_000).map { it.ts to it.raw / 100.0 },
+    )
+    val saved = mergeAutoDetectSavedRows(
+        whoopRows = repo.workoutsUnion(viewModel.deviceId, fromSec, nowSec),
+        computedRows = repo.detectedWorkoutsUnion(viewModel.deviceId, fromSec, nowSec),
+        appleRows = repo.workouts("apple-health", fromSec, nowSec),
+        healthConnectRows = repo.workouts("health-connect", fromSec, nowSec),
+        liftingRows = repo.workouts(LiftingImporter.SOURCE_ID, fromSec, nowSec),
+        activityFileRows = repo.workouts(ActivityFileImporter.SOURCE_ID, fromSec, nowSec),
+    ).map { it.startTs to it.endTs }
+    val handled = AutoWorkoutPrefs.dismissed(context).mapNotNull { token ->
+        token.split(':').takeIf { it.size == 2 }?.let { (s, e) -> s.toLongOrNull()?.let { a -> e.toLongOrNull()?.let { b -> a to b } } }
+    }
+    val newestSec = (hr.maxOf { it.bucket } / 60 + 1) * 60
+    for (a in com.noop.analytics.VivaActivityDetector.detect(minutes, restingHr, maxHr)) {
+        if (a.endSec >= newestSec - 3 * 60) continue   // still under way: log it once it has ended
+        if ((saved + handled).any { (s, e) -> a.startSec < e && s < a.endSec }) continue
+        val row = WorkoutEditing.buildManualRow(
+            deviceId = viewModel.deviceId,
+            startSeconds = a.startSec,
+            durationMin = ((a.endSec - a.startSec) / 60L).toInt(),
+            sport = a.kind.sport,
+            avgHr = a.avgBpm,
+            energyKcal = null,
+        ) ?: continue
+        AutoWorkoutPrefs.remember(context, a.startSec, a.endSec)
+        viewModel.saveManualWorkout(row)
+    }
 }

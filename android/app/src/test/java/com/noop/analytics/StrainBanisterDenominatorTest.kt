@@ -187,9 +187,9 @@ class StrainBanisterDenominatorTest {
         val walkBa = StrainScorer.strain(walking, max, rest, StrainScorer.Method.BANISTER)!!
 
         assertTrue("Edwards should favour the steady session; that is the complaint", walkEd > liftEd)
-        // Viva: the default curve is steeper than Banister, so it already credits the intermittent session.
-        assertTrue("the default curve should rate the intermittent session relatively higher",
-            liftEd / walkEd > liftBa / walkBa)
+        // Viva: the default curve scores each minute at its mean heart rate, as the reference app does, so a
+        // 30-second peak is averaged into its minute and no longer outweighs Banister's credit for it.
+        assertTrue("Banister should rate the intermittent session relatively higher", liftBa / walkBa > liftEd / walkEd)
     }
 
     /**
@@ -212,7 +212,7 @@ class StrainBanisterDenominatorTest {
 
         // Viva: the hour scores on the default curve (share ^ 4 a minute), still under what Banister credits it.
         assertEquals("an hour below the first zone scores on the default curve",
-            vivaStrainOfLoad(60 * Math.pow(0.45, 4.0)), edwards!!, 1.0)
+            vivaStrainOfLoad(vivaLoad(60, 0.45)), edwards!!, 1.0)
         assertNotNull(banister)
         assertTrue("Banister credits the same hour on the 0–100 axis ($banister)", banister!! > 40.0 && banister > edwards)
     }

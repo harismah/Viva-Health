@@ -29,7 +29,7 @@ import org.json.JSONObject
 /**
  * What the reference app's My Dashboard rows read beyond the daily rows, each keyed by day
  * ("yyyy-MM-dd"). [activityZoneMin] holds, per day, the minutes logged activities spent in zones 0 to 5
- * (zone 0 = under 50 %HRR): the reference's weekly zone rows count activity time only (on this wearer's
+ * (zone 0 = under 40 %HRR): the reference's weekly zone rows count activity time only (on this wearer's
  * week its 1:03 in zones 1-3 and 1:05 in all zones are exactly a 43-minute lift and a 22-minute walk).
  */
 data class VivaDashboardExtras(
@@ -107,12 +107,16 @@ suspend fun loadVivaDashboard(viewModel: AppViewModel, days: List<DailyMetric>, 
 /** The reference app's My Dashboard: 8 rows above the stress and strain cards, 16 below them. */
 object VivaDashboard {
 
+    /** Lower edges of zones 1 to 5 as shares of heart-rate reserve (github.com/LeonardSEO/wearable5.0, MIT, "ZR-1"). */
+    val ZONE_EDGES_HRR = listOf(0.4, 0.6, 0.7, 0.8, 0.9)
+
     /** Sports whose time counts as strength activity. */
     fun isStrength(sport: String): Boolean =
         sport.lowercase(Locale.US).let { s -> listOf("weight", "strength", "lift", "functional", "crossfit").any { it in s } }
 
     /**
-     * Minutes [w] spent in zones 0 to 5 (%HRR: under 50, 50-60, ..., 90+). An imported session's own
+     * Minutes [w] spent in zones 0 to 5 by [ZONE_EDGES_HRR] (5.9 % of time misplaced against the reference on 22
+     * workouts, 35 % with %HRmax edges). An imported session's own
      * zone shares win; otherwise the strap's one-minute means inside the session are banded.
      */
     fun zoneMinutes(w: WorkoutRow, buckets: List<com.noop.data.HrBucket>, resting: Double, maxHr: Double): List<Double> {
@@ -130,7 +134,7 @@ object VivaDashboard {
         val reserve = (maxHr - resting).coerceAtLeast(1.0)
         for (b in inside) {
             val pct = (b.avgBpm - resting) / reserve
-            out[if (pct < 0.5) 0 else minOf(5, ((pct - 0.5) / 0.1).toInt() + 1)] += total / inside.size
+            out[ZONE_EDGES_HRR.count { pct >= it }] += total / inside.size
         }
         return out
     }

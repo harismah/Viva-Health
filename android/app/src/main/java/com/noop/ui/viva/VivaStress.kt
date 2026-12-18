@@ -13,7 +13,7 @@ import kotlin.math.ln
 import kotlin.math.sqrt
 
 /**
- * Viva's real-time stress: the last 24 hours in ten-minute steps on the 0-3 scale, each step the heart
+ * Viva's real-time stress: the last 24 hours in two-minute steps on the 0-3 scale, each step the heart
  * rate and the heart rate variability of that moment against the wearer's typical resting heart rate
  * and typical nightly HRV.
  *
@@ -31,7 +31,11 @@ import kotlin.math.sqrt
  * shortcut: one wearer and six days, refit when a second wearer or a month of readings exists.
  */
 internal object VivaStress {
-    const val BUCKET_SECONDS = 600L
+    /** One step of the trace: two minutes, as dense as the reference app's line. */
+    const val BUCKET_SECONDS = 120L
+
+    /** RMSSD is read over the ten minutes a step sits in, the window the constants below were fitted on. */
+    const val RMSSD_WINDOW_SECONDS = 600L
     const val WINDOW_SECONDS = 86_400L
 
     /** The home card draws the last 12 hours, as the reference app's does; its newest step is the dial's. */
@@ -59,7 +63,7 @@ internal object VivaStress {
     /** Used until a night has banked a resting heart rate. */
     const val DEFAULT_RESTING_BPM = 60.0
 
-    /** One ten-minute step: its start and its level on the 0-3 scale. */
+    /** One two-minute step: its start and its level on the 0-3 scale. */
     data class Point(val ts: Long, val level: Double)
 
     /**
@@ -79,8 +83,8 @@ internal object VivaStress {
     }
 
     /**
-     * RMSSD of each step, keyed by the step's start, from time-ordered beats. A pair counts when both
-     * beats fall in the same step no more than two seconds apart, both are 300 to 2000 ms, and they
+     * RMSSD of each ten-minute window, keyed by its start, from time-ordered beats. A pair counts when both
+     * beats fall in the same window no more than two seconds apart, both are 300 to 2000 ms, and they
      * differ by under a fifth of the first; a step needs [MIN_RMSSD_PAIRS] pairs. The same rule the
      * constants above were fitted with, so it is kept separate from the nightly HRV cleaning.
      */
@@ -89,9 +93,9 @@ internal object VivaStress {
         val counts = HashMap<Long, Int>()
         var previous: RrInterval? = null
         for (beat in rr) {
-            val bucket = beat.ts / BUCKET_SECONDS * BUCKET_SECONDS
+            val bucket = beat.ts / RMSSD_WINDOW_SECONDS * RMSSD_WINDOW_SECONDS
             val p = previous
-            if (p != null && p.ts / BUCKET_SECONDS * BUCKET_SECONDS == bucket && beat.ts - p.ts <= 2 &&
+            if (p != null && p.ts / RMSSD_WINDOW_SECONDS * RMSSD_WINDOW_SECONDS == bucket && beat.ts - p.ts <= 2 &&
                 beat.rrMs in 301..1999 && p.rrMs in 301..1999
             ) {
                 val d = abs(beat.rrMs - p.rrMs).toDouble()
@@ -117,6 +121,27 @@ internal object VivaStress {
         points.forEach { steps[if (it.level < 1.0) 0 else if (it.level < 2.0) 1 else 2]++ }
         return steps.map { it * (BUCKET_SECONDS / 60).toInt() }
     }
+
+    /** [bandMinutes] three ways, as the reference app's cards split a day: all of it, outside sleep and activities, asleep. */
+    data class Breakdown(val total: List<Int>, val nonActivity: List<Int>, val sleep: List<Int>)
+
+    /** The [Breakdown] of [now]'s steps that start in [from] until [to]; a step inside an [activities] span is not "non activity". */
+    fun breakdown(now: VivaStressNow, activities: List<LongRange>, from: Long, to: Long): Breakdown {
+        val steps = now.points.filter { it.ts in from until to }
+        return Breakdown(
+            total = bandMinutes(steps),
+            nonActivity = bandMinutes(steps.filterNot { now.asleep(it) || activities.any { span -> it.ts in span } }),
+            sleep = bandMinutes(steps.filter(now::asleep)),
+        )
+    }
+
+    /** Each band's mean over [days], to the minute; null with no day to compare against. */
+    fun typical(days: List<List<Int>>): List<Int>? =
+        if (days.isEmpty()) null else (0..2).map { band -> kotlin.math.round(days.map { it[band] }.average()).toInt() }
+
+    /** [today] against [typical] as a signed whole percent; null when the typical figure is zero. */
+    fun versus(today: Int, typical: Int): Int? =
+        if (typical == 0) null else kotlin.math.round((today - typical) * 100.0 / typical).toInt()
 
     /** The mean level of each local day that has a step, oldest first. */
     fun dailyMeans(points: List<Point>, zone: ZoneId): List<Double> =
@@ -168,7 +193,7 @@ internal data class VivaStressNow(val points: List<VivaStress.Point>, val sleeps
 /**
  * The steps over [from] to [to], oldest first, each scored from its heart rate and its RMSSD. Read a
  * day at a time, so a fortnight of beats is never held at once; every slice after the first starts on a
- * step boundary, so no step is split between two reads.
+ * ten-minute boundary, so no step or RMSSD window is split between two reads.
  */
 private suspend fun vivaStressPoints(
     viewModel: AppViewModel, days: List<DailyMetric>, from: Long, to: Long,
@@ -178,7 +203,8 @@ private suspend fun vivaStressPoints(
     val points = ArrayList<VivaStress.Point>()
     var start = from
     while (start < to) {
-        val end = minOf(start / VivaStress.BUCKET_SECONDS * VivaStress.BUCKET_SECONDS + VivaStress.WINDOW_SECONDS, to)
+        // Slices after the first start on a ten-minute boundary, so no RMSSD window is split between two reads.
+        val end = minOf(start / VivaStress.RMSSD_WINDOW_SECONDS * VivaStress.RMSSD_WINDOW_SECONDS + VivaStress.WINDOW_SECONDS, to)
         val buckets = runCatching {
             viewModel.repo.hrBucketsUnion(viewModel.activeStrapId, start, end - 1, VivaStress.BUCKET_SECONDS)
         }.getOrDefault(emptyList())
@@ -189,7 +215,7 @@ private suspend fun vivaStressPoints(
                 )
             }.getOrDefault(emptyMap())
             buckets.forEach {
-                points += VivaStress.Point(it.bucket, VivaStress.level(it.avgBpm, resting, rmssd[it.bucket], typicalHrv))
+                points += VivaStress.Point(it.bucket, VivaStress.level(it.avgBpm, resting, rmssd[it.bucket / VivaStress.RMSSD_WINDOW_SECONDS * VivaStress.RMSSD_WINDOW_SECONDS], typicalHrv))
             }
         }
         start = end

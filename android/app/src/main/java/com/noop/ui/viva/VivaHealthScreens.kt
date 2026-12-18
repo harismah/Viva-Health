@@ -166,6 +166,14 @@ internal object VivaVitals {
     )
 
     /**
+     * [days] with the strap's nightly SpO2 estimate ([estimate], by day) where a day has no spo2Pct of its own.
+     * Display only, for Viva's screens; nothing scores these rows. The estimate read 0.22 points off the
+     * reference app's nightly value over 7 nights, tracking its moves.
+     */
+    fun withSpo2Estimate(days: List<DailyMetric>, estimate: Map<String, Double>): List<DailyMetric> =
+        if (estimate.isEmpty()) days else days.map { d -> if (d.spo2Pct != null) d else estimate[d.day]?.let { d.copy(spo2Pct = it) } ?: d }
+
+    /**
      * The one verdict for all the vitals, shared by the Health tab and the Home card: green when every reading
      * is in range, orange when any is out, red when any sits in its red band or most are out. Null with no readings.
      */
@@ -313,7 +321,7 @@ fun VivaHealthTabScreen(
     onStress: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val days by viewModel.recentDays.collectAsStateWithLifecycle()
+    val days by viewModel.vivaDays.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val items = remember(days) { VivaVitals.items(days, context) }
     // The reading right now, the same one the Home tile and the Stress Monitor dial show.
@@ -513,7 +521,7 @@ fun VivaHealthMonitorScreen(
     onTrend: (VivaTrendMetric) -> Unit,
     onFullReport: () -> Unit,
 ) {
-    val days by viewModel.recentDays.collectAsStateWithLifecycle()
+    val days by viewModel.vivaDays.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val items = remember(days) { VivaVitals.items(days, context) }
     val restingHr = remember(days) { days.filter { it.restingHr != null }.maxByOrNull { it.day }?.restingHr?.toDouble() ?: StrainScorer.defaultRestingHR }
@@ -554,13 +562,13 @@ fun VivaHealthMonitorScreen(
 }
 
 /**
- * Heart-rate zones by share of heart-rate reserve, as the reference app counts them: zone 0 under
- * 50%, then one zone per 10% up to zone 5 from 90%.
+ * Heart-rate zones by share of heart-rate reserve, as the reference app counts them ([VivaDashboard.ZONE_EDGES_HRR]):
+ * zone 0 under 40%, zone 1 to 60%, then one zone per 10% up to zone 5 from 90%.
  */
 internal object VivaHeartZone {
     /** The zone, 0 to 5, a heart rate falls in. */
     fun zone(bpm: Int, restingHr: Double, maxHr: Double): Int =
-        (((bpm - restingHr) / (maxHr - restingHr).coerceAtLeast(1.0) * 100.0 - 40.0) / 10.0).toInt().coerceIn(0, 5)
+        ((bpm - restingHr) / (maxHr - restingHr).coerceAtLeast(1.0)).let { pct -> VivaDashboard.ZONE_EDGES_HRR.count { pct >= it } }
 
     /** One colour per zone: muted under zone 1, then blue, green, yellow, orange and red. */
     fun color(zone: Int): Color = when (zone) {

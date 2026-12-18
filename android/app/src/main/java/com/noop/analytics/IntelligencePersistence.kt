@@ -8,6 +8,8 @@ import com.noop.data.WhoopRepository
 
 /** Persistence-only helpers kept out of the already large scoring orchestrator. */
 internal object IntelligencePersistence {
+    private const val LIE_IN_GAP_S = 15 * 60L
+
     fun historyRepairIsPending(effortDone: Boolean, sleepWearDone: Boolean): Boolean =
         !effortDone || !sleepWearDone
 
@@ -77,7 +79,11 @@ internal object IntelligencePersistence {
         val stored = repo.sleepSessionsForDevice(computedId, fromTs, legacyClock.nowSeconds + 86_400L, 4000)
             .filter { s -> detectedSleeps.none { it.startTs < s.endTs && s.startTs < it.endTs } }
         val rescored = withNightHistory(metricRows, dailies, detectedSleeps + stored, legacyClock.tzOffsetSeconds)
-        val mutableDailies = dailies.toMutableList()
+        // Viva: Recovery from tonight's HRV against the earlier nights' ([VivaRecovery]); its own Charge until ten exist.
+        val earlier = java.time.LocalDate.parse(from).let { repo.dailyMetrics(computedId, it.minusDays(45).toString(), it.minusDays(1).toString()) }
+        val mutableDailies = withVivaRecovery(dailies, rescored, earlier).toMutableList()
+        val recoveryByDay = mutableDailies.associate { it.day to it.recovery }
+        for (i in computed.indices) recoveryByDay[computed[i].day]?.let { computed[i] = computed[i].copy(recovery = it) }
         val snapshots = preserveLegacyScores(
             repo, computedId, from, to, mutableDailies, ownerByDay,
             legacyClock,
@@ -118,37 +124,68 @@ internal object IntelligencePersistence {
             .groupBy { java.time.LocalDate.ofEpochDay(Math.floorDiv(it.endTs + tzOffsetSeconds, 86_400L)).toString() }
         val nights = sessionsByDay
             .mapValues { (_, s) -> s.maxBy { it.endTs - it.effectiveStartTs }.let { it.effectiveStartTs to it.endTs } }
-        // A day's naps: every session ending that day but its night. shortcut: span, not asleep minutes.
+        // A day's naps: every session ending that day but its night, except a lie-in touching the night
+        // (within LIE_IN_GAP_S of it): the reference app logged none of those as naps (5 of 5, Nov-Dec 2026).
+        // shortcut: span, not asleep minutes.
         val napMin = sessionsByDay.mapValues { (_, s) ->
-            s.sortedByDescending { it.endTs - it.effectiveStartTs }.drop(1).sumOf { (it.endTs - it.effectiveStartTs) / 60.0 }
+            val main = s.maxBy { it.endTs - it.effectiveStartTs }
+            s.filter { it !== main && maxOf(it.effectiveStartTs - main.endTs, main.effectiveStartTs - it.endTs) > LIE_IN_GAP_S }
+                .sumOf { (it.endTs - it.effectiveStartTs) / 60.0 }
         }
-        // Each night's need carries the debt of the one before, so it is built oldest first.
+        // Each night's need carries the debt of the last night slept, so it is built oldest first; a day
+        // with no sleep leaves the debt where it was, as the reference app does, instead of clearing it.
+        // A night's performance is scored in the same pass: the next night's debt share depends on it.
+        fun consistency(day: String): Double? {
+            val date = java.time.LocalDate.parse(day)
+            return nights[day]?.let { RestScorer.overlapConsistency(it, (1L..3L).mapNotNull { back -> nights[date.minusDays(back).toString()] }) }
+        }
         val needs = HashMap<String, RestScorer.NightNeed>()
+        val performance = HashMap<String, Double>()
+        var last: String? = null
         for (day in byDay.keys.sorted()) {
-            val before = java.time.LocalDate.parse(day).minusDays(1).toString()
-            val prior = byDay[before]
-            needs[day] = RestScorer.nightNeed(
-                previous = needs[before],
+            val daily = byDay.getValue(day)
+            val prior = last?.let(byDay::get)
+            val need = RestScorer.nightNeed(
+                previous = last?.let(needs::get),
                 previousAsleepMin = prior?.totalSleepMin,
                 previousDayStrain21 = prior?.strain?.let { it * 21.0 / StrainScorer.maxStrain },
-                previousNapMin = napMin[before] ?: 0.0,
+                previousNapMin = last?.let(napMin::get) ?: 0.0,
+                previousSleepPerf = last?.let(performance::get),
             )
+            needs[day] = need
+            val efficiency = daily.efficiency?.let { if (it <= 1.0) it * 100.0 else it }
+            if (efficiency != null) daily.totalSleepMin?.let { RestScorer.performance(it, need.needMin, consistency(day)?.times(100.0), efficiency) }
+                ?.let { performance[day] = it }
+            if ((daily.totalSleepMin ?: 0.0) > 0.0) last = day
         }
         return rows.flatMap { row ->
-            val daily = byDay[row.day]
-            if (row.key != "sleep_performance" || daily == null) return@flatMap listOf(row)
-            val day = java.time.LocalDate.parse(row.day)
-            val previous = (1L..3L).mapNotNull { nights[day.minusDays(it).toString()] }
-            val consistency = nights[row.day]?.let { RestScorer.overlapConsistency(it, previous) }
-            val previousAsleep = byDay[day.minusDays(1).toString()]?.totalSleepMin
+            if (row.key != "sleep_performance" || row.day !in byDay) return@flatMap listOf(row)
             val need = needs.getValue(row.day)
             // The same need and consistency the score used, stored for the dashboard's sleep rows.
             listOfNotNull(
-                RestScorer.restFromDaily(daily, consistency, previousAsleep, need.needMin)?.let { row.copy(value = it) } ?: row,
-                consistency?.let { row.copy(key = "sleep_consistency", value = it * 100.0) },
+                performance[row.day]?.let { row.copy(value = it) } ?: row,
+                consistency(row.day)?.let { row.copy(key = "sleep_consistency", value = it * 100.0) },
                 row.copy(key = "sleep_need_min", value = need.needMin),
                 row.copy(key = "sleep_debt_min", value = need.debtMin),
             )
+        }
+    }
+
+    /**
+     * Viva: each day's Recovery re-scored by [VivaRecovery] from its HRV, the HRV of the nights before it
+     * ([earlier] rows plus [dailies]) and the Sleep Performance and consistency [rows] carry for it. A day
+     * without HRV, Sleep Performance or ten earlier nights keeps the Recovery it came with.
+     */
+    fun withVivaRecovery(dailies: List<DailyMetric>, rows: List<MetricSeriesRow>, earlier: List<DailyMetric>): List<DailyMetric> {
+        val performance = rows.filter { it.key == "sleep_performance" }.associate { it.day to it.value }
+        val consistency = rows.filter { it.key == "sleep_consistency" }.associate { it.day to it.value }
+        val hrvByDay = java.util.TreeMap<String, Double>()
+        (earlier + dailies).forEach { d -> d.avgHrv?.takeIf { it > 0.0 }?.let { hrvByDay[d.day] = it } }
+        return dailies.map { d ->
+            val hrv = d.avgHrv ?: return@map d
+            val sleep = performance[d.day] ?: return@map d
+            VivaRecovery.score(hrv, hrvByDay.headMap(d.day).values.toList(), sleep, consistency[d.day])
+                ?.let { d.copy(recovery = it) } ?: d
         }
     }
 

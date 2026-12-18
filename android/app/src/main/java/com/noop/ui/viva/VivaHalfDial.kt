@@ -53,6 +53,9 @@ fun VivaHalfDial(
     caption: String,
     modifier: Modifier = Modifier,
     time: String? = null,
+    /** Low, middle and high colours along the arc, with [captionColor] for the level word; null keeps the plain white arc. */
+    arcColors: List<Color>? = null,
+    captionColor: Color = VivaStyle.textPrimary,
 ) {
     val fraction = VivaHalfDial.fraction(value, maximum).toFloat()
     val number = value?.let(VivaHalfDial::oneDecimal) ?: "--"
@@ -74,7 +77,9 @@ fun VivaHalfDial(
             // the bright end of the sweep.
             rotate(VivaHalfDial.START_ANGLE, centre) {
                 drawArc(
-                    brush = Brush.sweepGradient(
+                    brush = if (arcColors != null) Brush.sweepGradient(
+                        0f to arcColors[0], 0.375f to arcColors[1], 0.75f to arcColors[2], 1f to arcColors[0], center = centre,
+                    ) else Brush.sweepGradient(
                         0f to VivaStyle.ringTrack,
                         0.375f to VivaStyle.textSecondary.copy(alpha = 0.6f),
                         0.75f to VivaStyle.textPrimary,
@@ -110,7 +115,7 @@ fun VivaHalfDial(
             verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
         ) {
             Text(number, style = VivaFont.number(52), color = VivaStyle.textPrimary, maxLines = 1)
-            Text(caption.uppercase(), style = VivaFont.barTitle, color = VivaStyle.textPrimary)
+            Text(caption.uppercase(), style = VivaFont.barTitle, color = captionColor)
             if (time != null) Text(time, style = VivaFont.caption, color = VivaStyle.textSecondary)
         }
         Row(Modifier.padding(top = 218.dp).width(210.dp), horizontalArrangement = Arrangement.SpaceBetween) {

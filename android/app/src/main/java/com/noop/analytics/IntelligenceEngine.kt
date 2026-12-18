@@ -2159,7 +2159,8 @@ object IntelligenceEngine {
         for (d in faPriorDaily) faGateByDay[d.day] = d
         for (d in dailies) faGateByDay[d.day] = d
         val faGate7 = faGateByDay.values.sortedBy { it.day }.takeLast(7)
-        val faPts = fitnessAgeRows(faGate7, profile, computedId, saturdayKeyOnOrBefore(newestDay))
+        val faPts = fitnessAgeRows(faGate7, profile, computedId, saturdayKeyOnOrBefore(newestDay),
+            loggedActivityRating(repo, importedDeviceId, profile, faGate7.mapNotNull { it.restingHr }.lastOrNull()?.toDouble()))
         // Strap-log proof: the RHR-night count the engine sees for the gate , should equal the "N of last 7
         // nights" the readiness card shows; `computed` says whether the value was (re)written this pass.
         diag("fitnessAge gate day=$newestDay rhrNights=${faGate7.mapNotNull { it.restingHr }.size} activityDays=${faGate7.mapNotNull { it.strain }.size} computed=${faPts.isNotEmpty()}")
@@ -2779,6 +2780,7 @@ object IntelligenceEngine {
      *  Fitness Age" button so the two can never drift. */
     fun fitnessAgeRows(
         gateDays: List<DailyMetric>, profile: UserProfile, computedId: String, satKey: String,
+        activityRating: Int = FitnessAgeEngine.defaultActivityRating,
     ): List<MetricSeriesRow> {
         val rhrs = gateDays.mapNotNull { it.restingHr }.map { it.toDouble() }
         val strains = gateDays.mapNotNull { it.strain }.filter { it >= 30.0 }
@@ -2802,13 +2804,14 @@ object IntelligenceEngine {
         // a (rougher) VO₂max instead of a blank. HRmax via the shared Tanaka estimator (no HR history here →
         // age-predicted); RHR = the same median the Nes value used. Both persist under "vo2max_est"; the card
         // labels it "Estimated". Mirrors the Swift twin.
-        // Viva: with height and weight known, the same study's body-mass-index model comes before the
-        // heart-rate ratio, which ignores body size and read 52 for a wearer the reference app put at 43
-        // (the body-mass-index model reads about 49).
-        val vo2: Double? = res.vo2max ?: if (hasHeightWeight(profile)) {
-            FitnessAgeEngine.estimateVO2maxFromBmi(profile.age, profile.sex,
-                FitnessAgeEngine.bmi(profile.weightKg, profile.heightCm), medianOfDoubles(rhrs), paIndex)
-        } else {
+        // Viva: with height and weight known, the Jackson 1990 body-mass-index model, waist or not (one estimator,
+        // so adding a waist cannot jump the value; the waist-based Nes model serves only a profile without them):
+        // the heart-rate ratio and the Nes models read 4 to 10 above the reference app for one wearer.
+        // The activity rating comes from the last four weeks of logged workouts ([loggedActivityRating]).
+        val vo2: Double? = if (hasHeightWeight(profile)) {
+            FitnessAgeEngine.estimateVO2maxJackson(profile.age, profile.sex,
+                FitnessAgeEngine.bmi(profile.weightKg, profile.heightCm), activityRating)
+        } else res.vo2max ?: run {
             val hrmax: Double = StrainScorer.estimateHRmax(emptyList<Double>(), profile.age).first
             Calories.vo2maxFor(hrmax, medianOfDoubles(rhrs))
         }
@@ -2818,12 +2821,25 @@ object IntelligenceEngine {
 
     private fun hasHeightWeight(profile: UserProfile): Boolean = profile.heightCm > 0 && profile.weightKg > 0
 
+    /**
+     * Viva: the Jackson activity rating from the last four weeks of logged workouts
+     * ([FitnessAgeEngine.activityRatingFromWorkouts]); the default rating while none are logged or no resting
+     * heart rate is known. Maximum heart rate by age (Tanaka), as the profile carries no measured one here.
+     */
+    private suspend fun loggedActivityRating(repo: WhoopRepository, deviceId: String, profile: UserProfile, restingHr: Double?): Int {
+        val now = System.currentTimeMillis() / 1_000L
+        val workouts = runCatching { repo.workoutsUnion(deviceId, now - 28 * SECONDS_PER_DAY, now) }.getOrDefault(emptyList())
+            .map { (it.durationS ?: (it.endTs - it.startTs).toDouble()) / 60.0 to it.avgHr?.toDouble() }
+        return restingHr?.let { FitnessAgeEngine.activityRatingFromWorkouts(workouts, it, StrainScorer.tanakaHRmax(profile.age)) }
+            ?: FitnessAgeEngine.defaultActivityRating
+    }
+
     /** Method metadata for a newly computed VO₂max point. Empty when [rows] contains no VO₂max value.
      *  Method selection is captured at compute time; UI readers must never reconstruct it from today's
      *  profile because changing/removing a waist is a legitimate transition between estimators. */
     fun vo2MaxProvenance(
         rows: List<MetricSeriesRow>, waistCm: Double, computedId: String,
-        // Viva: height and weight select the same study's body-mass-index model, so the point is Nes too.
+        // Viva: height and weight select the Jackson 1990 body-mass-index model, waist or not.
         heightWeightKnown: Boolean = false,
     ): List<ScoreInputProvenanceRow> = rows.firstOrNull { it.key == "vo2max_est" }?.let { point ->
         listOf(
@@ -2831,7 +2847,7 @@ object IntelligenceEngine {
                 deviceId = computedId,
                 day = point.day,
                 key = point.key,
-                sourceId = (if (heightWeightKnown) Vo2MaxEstimator.NES else Vo2MaxEstimator.forWaistCm(waistCm)).provenanceId,
+                sourceId = (if (heightWeightKnown) Vo2MaxEstimator.JACKSON else Vo2MaxEstimator.forWaistCm(waistCm)).provenanceId,
             ),
         )
     }.orEmpty()
@@ -2852,7 +2868,8 @@ object IntelligenceEngine {
         val oldestDay = AnalyticsEngine.dayString(nowLocalMidnight - (maxDays - 1) * SECONDS_PER_DAY, tzOffsetSeconds)
         val gate7 = repo.daysMerged(importedDeviceId)
             .filter { it.day in oldestDay..newestDay }.sortedBy { it.day }.takeLast(7)
-        val rows = fitnessAgeRows(gate7, profile, computedId, saturdayKeyOnOrBefore(newestDay))
+        val rows = fitnessAgeRows(gate7, profile, computedId, saturdayKeyOnOrBefore(newestDay),
+            loggedActivityRating(repo, importedDeviceId, profile, gate7.mapNotNull { it.restingHr }.lastOrNull()?.toDouble()))
         if (rows.isNotEmpty()) {
             repo.upsertMetricSeriesWithProvenance(
                 rows = rows,

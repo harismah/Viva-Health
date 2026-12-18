@@ -847,6 +847,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }.flowOn(Dispatchers.IO)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
+    /** Viva's screens read [recentDays] through this one funnel, so every SpO2 they show is the same reading. */
+    val vivaDays: StateFlow<List<DailyMetric>> =
+        combine(recentDays, spo2CandidateByDay, com.noop.ui.viva.VivaVitals::withSpo2Estimate)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     /**
      * #1118: per-night HRV over-count flags (1/0), loaded from the "hrv_rr_overcount" metricSeries key
      * (written by IntelligenceEngine for every scored night with in-sleep R-R). Drives the HRV tile's
@@ -2237,7 +2242,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val ids = WhoopRepository.workoutHrDeviceIds(source, rowDeviceId, deviceId)
         val samples = runCatching { repository.hrSamplesFor(ids, from, to) }.getOrDefault(emptyList())
         if (samples.isEmpty()) return null
-        val zoneSet = profileStore.hrZoneSet
+        // Viva: without the user's own zones, band by heart-rate reserve as the reference app does.
+        val zoneSet = if (profileStore.hasCustomHrZones) profileStore.hrZoneSet else {
+            val max = profileStore.hrMax.toDouble()
+            val rest = recentDays.value.lastOrNull { it.restingHr != null }?.restingHr?.toDouble() ?: StrainScorer.defaultRestingHR
+            com.noop.analytics.HrZones.zones(maxHR = max, customLowerBounds = com.noop.ui.viva.VivaDashboard.ZONE_EDGES_HRR.map { rest + it * (max - rest) })
+        }
         val tiz = com.noop.analytics.HrZones.timeInZone(samples, zoneSet)
         val minutes = tiz.seconds.map { it / 60.0 }
         return if (minutes.any { it > 0.0 }) minutes else null
@@ -2418,6 +2428,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Restart the connected strap (user-initiated, confirmation-gated in DevicesScreen). Non-destructive —
      *  the strap keeps its data and re-advertises after boot; NOOP auto-reconnects. See WhoopBleClient.rebootStrap. */
     fun rebootStrap() = ble.rebootStrap()
+
+    /** Viva: re-read the strap's history from [fromTs] (unix s), nights another app already synced included. */
+    fun recoverHistoryFrom(fromTs: Long) = ble.recoverHistoryFrom(fromTs)
+
+    /** Viva: after a recovery, put the strap's sync point back so another app continues where it stopped. */
+    fun restoreSyncPoint() = ble.restoreSyncPoint()
+    fun hasRestorePoint(): Boolean = ble.hasRestorePoint()
 
     /** Send one WHOOP 4.0 reboot-probe candidate (Test Centre → Connection, 4.0 only). Confirmation-gated
      *  in DevicesScreen; finds the real 4.0 reboot frame when the production one is ignored (#235). */

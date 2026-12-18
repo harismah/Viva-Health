@@ -84,9 +84,12 @@ object AutoWorkoutPrefs {
      * stored set on every add (drop spans older than ~30 days + hard-cap to 200 most-recent) so it can
      * never grow unbounded. Byte-mirrored in the iOS `Repository.dismissDetectedSuggestion`.
      */
-    fun dismiss(ctx: Context, w: AutoWorkoutDetector.DetectedWorkout) {
+    fun dismiss(ctx: Context, w: AutoWorkoutDetector.DetectedWorkout) = remember(ctx, w.startSec, w.endSec)
+
+    /** Viva: record a handled window (dismissed, or already logged automatically) so it is never offered or logged again. */
+    fun remember(ctx: Context, startSec: Long, endSec: Long) {
         val cur = dismissed(ctx).toMutableSet()
-        if (cur.add(token(w))) {
+        if (cur.add("$startSec:$endSec")) {
             // Store a fresh copy — SharedPreferences.getStringSet returns a live instance that must not
             // be mutated in place, so a new set is written back.
             val pruned = prune(cur, System.currentTimeMillis() / 1000L)

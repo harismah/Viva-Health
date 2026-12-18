@@ -1415,14 +1415,17 @@ fun TodayScreen(
         onDismiss = { showVivaDayPicker = false },
     )
     if (vivaHome) {
+        // The same SpO2 funnel as the view model's vivaDays, applied to Home's own day and window.
+        val spo2Estimate by viewModel.spo2CandidateByDay.collectAsStateWithLifecycle()
+        val vivaDays = remember(days, spo2Estimate) { com.noop.ui.viva.VivaVitals.withSpo2Estimate(days, spo2Estimate) }
         com.noop.ui.viva.VivaHomeHost(
             viewModel = viewModel,
             input = com.noop.ui.viva.VivaHomeInput(
                 dayOffset = selectedDayOffset,
                 selectedDay = selectedDay,
                 selectedDayKey = selectedDayKey,
-                metric = stepResolvedDisplayMetric,
-                days = days,
+                metric = stepResolvedDisplayMetric?.let { com.noop.ui.viva.VivaVitals.withSpo2Estimate(listOf(it), spo2Estimate).single() },
+                days = vivaDays,
                 sleepPercent = restScoreForDay,
                 effort = effortForDay.takeUnless { selectedDayOffset == 0 && todayStrainPartial },
                 stress = stressToday,

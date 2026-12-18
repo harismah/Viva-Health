@@ -15,8 +15,9 @@ class VivaSleepNeedTest {
 
     @Test
     fun aNapComesOffTheNextNightsNeed() {
-        // 474 min asleep against 555 (90 of it debt), strain 6.7, then a 50 min nap: the reference asked 466 with 51 of debt.
-        val next = RestScorer.nightNeed(RestScorer.NightNeed(555.0, 90.0), 474.0, previousDayStrain21 = 6.7, previousNapMin = 50.0)
+        // 474 min asleep against 555 (90 of it debt) on a night scored 80, strain 6.7, then a 50 min nap: the
+        // reference asked 466 with 51 of debt (9/14 of the 81-minute shortfall).
+        val next = RestScorer.nightNeed(RestScorer.NightNeed(555.0, 90.0), 474.0, previousDayStrain21 = 6.7, previousNapMin = 50.0, previousSleepPerf = 80.0)
         assertEquals(51.0, next.debtMin, 3.0)
         assertEquals(466.0, next.needMin, 3.0)
     }
